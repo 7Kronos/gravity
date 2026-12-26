@@ -259,9 +259,13 @@ public static class SourceWriter
             }
             sb.Append(')').Append(LF);
             sb.Append(Indent).Append(Indent).Append(Indent)
-              .Append("returns ").Append(c.ReturnsType).Append(LF);
-            sb.Append(Indent).Append(Indent).Append(Indent)
-              .Append("with side_effect ").Append(c.SideEffectEvent).Append(';').Append(LF);
+              .Append("returns ").Append(c.ReturnsType);
+            if (c.SideEffectEvent is not null)
+            {
+                sb.Append(LF).Append(Indent).Append(Indent).Append(Indent)
+                  .Append("with side_effect ").Append(c.SideEffectEvent);
+            }
+            sb.Append(';').Append(LF);
         }
         sb.Append(Indent).Append('}').Append(LF);
     }

@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 using System.Linq;
 using FluentAssertions;
+using Gravity.Dsl.Compiler.Parsing;
+using Gravity.Dsl.Compiler.Resolution;
 using Gravity.Dsl.Emitter;
 using Gravity.Dsl.Emitter.Sample.Outline;
 using Gravity.Dsl.Tests.Helpers;
@@ -37,6 +39,19 @@ public sealed class OutlineEmitterRenderTests
         var files = sink.Snapshot();
         files.Should().NotBeEmpty(because: "every registry entity emits a .md");
         files.Keys.Should().Contain(k => k.EndsWith("Employee.md", System.StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Emit_ACommandWithoutSideEffect_NamesNone()
+    {
+        const string src = "type R { ok: Boolean; }\nentity X version 1 { identity id: UUID; events { E {}; } commands { Ask() returns R; Do() returns R with side_effect E; } }\n";
+        var model = Resolver.Resolve(new[] { Parser.Parse("X.gravity", src).File! }, inputRoot: "/tmp").Model!;
+        var sink = new BufferedEmitterOutput();
+        new OutlineEmitter().Emit(model, OutlineConfig(), sink);
+
+        var body = sink.Snapshot().Single(kv => kv.Key.EndsWith("X.md", System.StringComparison.Ordinal)).Value;
+        body.Split('\n').Where(l => l.StartsWith("with side_effect", System.StringComparison.Ordinal))
+            .Should().Equal("with side_effect: E");
     }
 
     [Fact]

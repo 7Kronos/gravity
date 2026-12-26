@@ -222,11 +222,12 @@ through the host's diagnostics array and surfaces to the CLI.
 | --- | --- | --- |
 | `1.0.0` | Phases 0–3 | Initial public AST. `EntityDecl`, `ValueTypeDecl`, `EnumDecl`, all field / event / command / annotation records. |
 | `1.1.0` | Phase 8 | `NamedTypeRef` gains optional `int? Version` (appended as the last positional parameter with default `null`). Source built against 1.0.0 continues to compile and run unchanged. See `Gravity.Dsl.Ast/Types/NamedTypeRef.cs` and `Gravity.Dsl.Ast/README.md` §1.1.0. |
+| `1.2.0` | ADR 0002 | `CommandDecl.SideEffectEvent` becomes `string?`, `null` when the command declares no side effect. A compiled emitter still loads; one that reads the property must handle `null`. See `Gravity.Dsl.Ast/README.md` §1.2.0. |
 
 The current value lives at `Gravity.Dsl.Ast/AstVersion.cs:15`:
 
 ```csharp
-public const string Value = "1.1.0";
+public const string Value = "1.2.0";
 ```
 
 ### 3.5 Bumping your range when the AST moves
@@ -1514,7 +1515,7 @@ tests/golden/                     # Locked emitter output per target
 
 | Term | Meaning |
 | --- | --- |
-| **AST** | The public, versioned `Gravity.Dsl.Ast` record graph. `AstVersion.Value = "1.1.0"`. |
+| **AST** | The public, versioned `Gravity.Dsl.Ast` record graph. `AstVersion.Value = "1.2.0"`. |
 | **AstVersion** | The semantic-version string identifying the AST contract. Independent of the DSL grammar version. |
 | **FQN** | Fully qualified name — the dot-joined `<namespace>.<declaration name>`. E.g. `hr.Employee`. The primary key into `ResolvedModel.Declarations`. |
 | **Resolved Model** | `Gravity.Dsl.Compiler.Resolution.ResolvedModel`. The post-resolution view of a Gravity program. Sorted, validated, references bound. The only thing emitters consume. |

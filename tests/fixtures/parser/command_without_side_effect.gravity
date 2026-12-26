@@ -1,0 +1,19 @@
+namespace fixtures;
+
+type AskResult {
+    ok: Boolean;
+}
+
+entity Asked version 1 {
+    identity id: UUID;
+    events {
+        Done {};
+    }
+    commands {
+        Ask(reason: String?)
+            returns AskResult;
+        Do()
+            returns AskResult
+            with side_effect Done;
+    }
+}

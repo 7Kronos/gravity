@@ -68,7 +68,7 @@ Levels: **MUST**, **SHOULD**, **MAY**. Each requirement traces to a constitution
 - **FR-023 (MUST, II).** `properties` declares zero or more `name: TypeRef [annotation*];` lines.
 - **FR-024 (MUST, II).** `lifecycle` contains a `states { ... }` block and a `transitions { ... }` block. The `states` block holds a comma-separated list of state identifiers; a trailing comma is legal; the list is terminated by a mandatory `;` inside the block. The `transitions` block holds `From -> To on EventName;` lines, one per line. State identifiers and event identifiers occupy **disjoint name spaces per entity**: a state and an event may share a textual name (e.g. `Submitted`) without collision, because the C# emitter renders them into distinct types (state enum `<Entity>State` vs event record `<EventName>`).
 - **FR-025 (MUST, II).** `events` declares zero or more named events with an inline payload record: `EventName { field: TypeRef; ... };`. Empty payloads are written `EventName {};`.
-- **FR-026 (MUST, II).** `commands` declares zero or more named commands: `CommandName(arg: TypeRef, ...) returns ResponseTypeName with side_effect EventName;`. The `with side_effect` clause is mandatory in Phase 0–3 to keep the event/command pairing explicit.
+- **FR-026 (MUST, II).** `commands` declares zero or more named commands: `CommandName(arg: TypeRef, ...) returns ResponseTypeName with side_effect EventName;`. The `with side_effect` clause is mandatory in Phase 0–3 to keep the event/command pairing explicit. _Superseded by ADR 0002: the clause is optional._
 - **FR-027 (MUST, I).** Command response types (e.g. `ApprovalResult`) are user-declared via `type` blocks; no implicit generation in Phase 0–3.
 
 ### 4.4 Lifecycle semantics

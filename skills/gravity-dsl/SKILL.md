@@ -159,8 +159,10 @@ entity TimeEntry version 1 {
   declared state (`VAL001`) and every `Event` must be a declared event (`VAL002`).
 - `events`: `Name { field: Type; ... };` — note the **trailing semicolon** after
   the closing brace. Empty payload is written `Name {};`.
-- `commands`: `Name(arg: Type, ...) returns ResultType with side_effect Event;`
-  - The `side_effect` event must be a declared event (`VAL003`).
+- `commands`: `Name(arg: Type, ...) returns ResultType [with side_effect Event];`
+  - `with side_effect` is optional: the event the answering system publishes
+    because it accepted the command. Leave it out when it publishes none.
+  - The `side_effect` event, when stated, must be a declared event (`VAL003`).
   - `returns` names a value type by bare name (no `@N`).
 
 ## Versioning & deprecation

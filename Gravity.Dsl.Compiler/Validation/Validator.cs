@@ -180,7 +180,7 @@ public static class Validator
         // VAL003: command side_effect event not in events {}.
         foreach (var cmd in entity.Commands)
         {
-            if (!eventSet.Contains(cmd.SideEffectEvent))
+            if (cmd.SideEffectEvent is not null && !eventSet.Contains(cmd.SideEffectEvent))
             {
                 diagnostics.Add(new Diagnostic(
                     DiagnosticSeverity.Error,

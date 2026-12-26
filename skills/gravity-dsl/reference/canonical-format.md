@@ -154,7 +154,8 @@ in:
 ```
 
 **commands** — name + `(args)` on the first line two levels in, then `returns`
-and `with side_effect` each on their own line three levels in:
+and `with side_effect`, when there is one, each on their own line three levels in
+(the `;` closes the last of them):
 ```
     commands {
         Approve(approver_id: UUID)

@@ -15,13 +15,23 @@ The package exposes a single constant:
 ```csharp
 public static class AstVersion
 {
-    public const string Value = "1.1.0";
+    public const string Value = "1.2.0";
 }
 ```
 
 `AstVersion` is **independent of the DSL grammar version**. The grammar can grow
 additively without changing the AST version; only a breaking change to a public
 record on this package bumps the major.
+
+### 1.2.0 (ADR 0002)
+
+`CommandDecl.SideEffectEvent` becomes `string?`: `null` when a command declares
+no `with side_effect`. The compiled signature is unchanged, so an emitter built
+against `1.1.0` still loads, and every model that existed before reads as it did.
+An emitter that reads the property must handle `null` before its users write a
+command without a side effect. Search for every read of it: the compiler does not
+point at them all, because appending, concatenating or interpolating a `null`
+string raises no warning and prints a blank.
 
 ### 1.1.0 (Phase 8)
 

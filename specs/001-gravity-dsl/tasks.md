@@ -103,7 +103,7 @@ Conventions:
 - **Depends on.** T014.
 
 ### T019 [P]. Parser — commands block
-- **Acceptance.** Parses `Name(arg: Type, ...) returns ResponseType with side_effect EventName;`. All three sub-clauses are mandatory per FR-026.
+- **Acceptance.** Parses `Name(arg: Type, ...) returns ResponseType with side_effect EventName;`. All three sub-clauses are mandatory per FR-026 (superseded by ADR 0002: `with side_effect` is optional).
 - **Files.** `Gravity.Dsl.Compiler/Parsing/GravityGrammar.cs` (extend).
 - **Depends on.** T014.
 

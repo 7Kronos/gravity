@@ -276,7 +276,7 @@ public sealed record Onboard(string FirstName, string LastName, string Email, Da
 public sealed record Terminate(string Reason);
 ```
 
-Notes: `returns X` and `with side_effect Y` surface as XML doc comments
+Notes: `returns X` and, when stated, `with side_effect Y` surface as XML doc comments
 on each command record. Downstream code or tooling can pick them up
 from documentation without re-parsing the `.gravity` source.
 

@@ -155,7 +155,7 @@ public sealed record CommandDecl(
     string Name,
     ImmutableArray<FieldDecl> Arguments,
     string ReturnsType,
-    string SideEffectEvent,
+    string SideEffectEvent, // string? since ADR 0002
     ImmutableArray<AnnotationDecl> Annotations,
     SourceSpan Span);
 
