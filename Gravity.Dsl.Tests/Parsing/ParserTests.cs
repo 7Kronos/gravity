@@ -154,13 +154,14 @@ public sealed class ParserTests
     }
 
     [Theory]
-    [InlineData("with;")]
-    [InlineData("with side_effect;")]
-    [InlineData("side_effect E;")]
-    public void Command_HalfWrittenSideEffect_IsAnError(string clause)
+    [InlineData("with;", "expected SideEffect")]
+    [InlineData("with side_effect;", "expected Identifier")]
+    [InlineData("side_effect E;", "expected Semicolon")]
+    public void Command_HalfWrittenSideEffect_IsAnError(string clause, string expected)
     {
         var src = "entity X version 1 { identity id: UUID; events { E {}; } commands { Do() returns R " + clause + " } }\ntype R { ok: Boolean; }\n";
-        Parser.Parse("Fixture.gravity", src).Diagnostics.Should().NotBeEmpty();
+        Parser.Parse("Fixture.gravity", src).Diagnostics.Should().ContainSingle()
+            .Which.Message.Should().StartWith(expected);
     }
 
     [Theory]

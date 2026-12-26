@@ -29,8 +29,9 @@ record on this package bumps the major.
 no `with side_effect`. The compiled signature is unchanged, so an emitter built
 against `1.1.0` still loads, and every model that existed before reads as it did.
 An emitter that reads the property must handle `null` before its users write a
-command without a side effect; compiled against `1.2.0`, the compiler points at
-each place.
+command without a side effect. Search for every read of it: the compiler does not
+point at them all, because appending, concatenating or interpolating a `null`
+string raises no warning and prints a blank.
 
 ### 1.1.0 (Phase 8)
 

@@ -7,7 +7,7 @@ The grammar requires `with side_effect E` on every command and never says what i
 ## Decided
 
 1. **`with side_effect E` is optional.** When present, E is the event the answering system publishes because it accepted the command. A refusal publishes nothing, and a repeated acceptance need not publish it again.
-2. **Commands, their arguments and the closure of the type they return belong to the entity's version and to its lock entry** (extends ADR 0001). Today only a command's removal and its arguments are compared.
+2. **Commands, their arguments and the closure of the type they return belong to the entity's version and to its lock entry** (extends ADR 0001). Today only a command's removal and its arguments are compared: a side effect added, removed or changed between two versions is not reported.
 3. **The C# emitter gains `emit_commands`** (default true), as `emit_events`, and emits value types as `partial`, so a plugin can own the commands and mark their answers without the core knowing any framework.
 
 ## Rejected
