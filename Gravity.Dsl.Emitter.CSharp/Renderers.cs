@@ -15,7 +15,7 @@ namespace Gravity.Dsl.Emitter.CSharp;
 internal static class Renderers
 {
     /// <summary>
-    /// Render a value-type declaration as a positional <c>public sealed record</c>.
+    /// Render a value-type declaration as a positional <c>public sealed partial record</c>.
     /// Each field becomes a positional parameter using its C# type from <see cref="TypeMapper"/>.
     /// </summary>
     public static string RenderValueType(
@@ -28,7 +28,7 @@ internal static class Renderers
         AppendUsings(sb, usings);
         AppendNamespaceOpen(sb, csharpNamespace, fileScopedNamespaces);
         AppendXmlDocFromAnnotations(sb, vt.Annotations);
-        sb.Append("public sealed record ").Append(vt.Name).Append('(');
+        sb.Append("public sealed partial record ").Append(vt.Name).Append('(');
         for (int i = 0; i < vt.Fields.Length; i++)
         {
             var f = vt.Fields[i];

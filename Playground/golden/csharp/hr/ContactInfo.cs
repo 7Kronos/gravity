@@ -5,4 +5,4 @@
 
 namespace AcmeCo.Domain.hr;
 
-public sealed record ContactInfo(string Email, string? Phone);
+public sealed partial record ContactInfo(string Email, string? Phone);

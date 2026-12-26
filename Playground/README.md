@@ -89,6 +89,10 @@ emitters:
     schema: acme
 ```
 
+The `csharp` block also takes `emit_events` and `emit_commands` (both `true`
+by default). Set one to `false` when a plugin emitter writes those types
+itself. Value types are `partial`, so a plugin can add to them.
+
 The block key matches the emitter's `TargetName` (`csharp`,
 `json-schema`, `postgres-ddl`). Each block sets at least `output:` (the
 per-emitter subdirectory under `<GravityDslOutputDir>`). Omit a block to
@@ -280,13 +284,13 @@ from documentation without re-parsing the `.gravity` source.
 
 ```csharp
 // ContactInfo.cs
-public sealed record ContactInfo(string Email, string? Phone);
+public sealed partial record ContactInfo(string Email, string? Phone);
 
 // OnboardResult.cs
-public sealed record OnboardResult(bool Ok, string? Message);
+public sealed partial record OnboardResult(bool Ok, string? Message);
 
 // TerminationResult.cs
-public sealed record TerminationResult(bool Ok, string? Message);
+public sealed partial record TerminationResult(bool Ok, string? Message);
 ```
 
 #### ContractType.cs — top-level enum

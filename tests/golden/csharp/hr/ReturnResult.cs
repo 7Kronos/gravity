@@ -5,4 +5,4 @@
 
 namespace AcmeCo.Domain.hr;
 
-public sealed record ReturnResult(bool Ok, string? Message);
+public sealed partial record ReturnResult(bool Ok, string? Message);
