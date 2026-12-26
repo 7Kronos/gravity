@@ -25,6 +25,9 @@ public sealed class CSharpEmitter : IEmitter
     /// <summary>Configuration key for the events-file emission toggle.</summary>
     public const string ConfigKeyEmitEvents = "emit_events";
 
+    /// <summary>Configuration key for the commands-file emission toggle.</summary>
+    public const string ConfigKeyEmitCommands = "emit_commands";
+
     /// <inheritdoc/>
     public string TargetName => "csharp";
 
@@ -39,7 +42,8 @@ public sealed class CSharpEmitter : IEmitter
     public EmitterConfigSchema ConfigurationSchema { get; } = new(ImmutableArray.Create(
         new ConfigKey(ConfigKeyNamespace, ConfigValueKind.String, Required: false, Default: null),
         new ConfigKey(ConfigKeyFileScopedNamespaces, ConfigValueKind.Bool, Required: false, Default: true),
-        new ConfigKey(ConfigKeyEmitEvents, ConfigValueKind.Bool, Required: false, Default: true)
+        new ConfigKey(ConfigKeyEmitEvents, ConfigValueKind.Bool, Required: false, Default: true),
+        new ConfigKey(ConfigKeyEmitCommands, ConfigValueKind.Bool, Required: false, Default: true)
     ));
 
     /// <inheritdoc/>
@@ -52,6 +56,7 @@ public sealed class CSharpEmitter : IEmitter
         string? configPrefix = TryGetString(config, ConfigKeyNamespace);
         bool fileScoped = TryGetBool(config, ConfigKeyFileScopedNamespaces, defaultValue: true);
         bool emitEvents = TryGetBool(config, ConfigKeyEmitEvents, defaultValue: true);
+        bool emitCommands = TryGetBool(config, ConfigKeyEmitCommands, defaultValue: true);
 
         // Map declaration name -> source SourceFile so we can resolve the DSL
         // namespace and the original .gravity relative path for the header.
@@ -93,7 +98,7 @@ public sealed class CSharpEmitter : IEmitter
                         EmitOne(sink, Path.Combine(dir, entity.Name + "Events.cs"), sourceRel,
                             Renderers.RenderEvents(entity, csharpNs, fileScoped));
                     }
-                    if (entity.Commands.Length > 0)
+                    if (emitCommands && entity.Commands.Length > 0)
                     {
                         EmitOne(sink, Path.Combine(dir, entity.Name + "Commands.cs"), sourceRel,
                             Renderers.RenderCommands(entity, csharpNs, fileScoped));
