@@ -121,6 +121,19 @@ entity X version 1 {
         diags.Should().NotContain(d => d.RuleId == "VAL003");
     }
 
+    [Fact]
+    public void Val003_Positive_NoSideEffect_NoError()
+    {
+        var src = @"
+type R { ok: Boolean; }
+entity X version 1 {
+    identity id: UUID;
+    events { E {}; }
+    commands { Ask() returns R; }
+}";
+        Run(src).Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
+    }
+
     // ----- VAL004: state with no incoming transition (warn, skip first state) -----
 
     [Fact]

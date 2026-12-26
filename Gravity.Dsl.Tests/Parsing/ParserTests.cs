@@ -142,6 +142,27 @@ public sealed class ParserTests
         e.Commands[0].SideEffectEvent.Should().Be("E");
     }
 
+    [Fact]
+    public void Command_WithoutSideEffect_ParsesToNull()
+    {
+        var src = "entity X version 1 { identity id: UUID; events { E {}; } commands { Ask(a: Int) returns R; Do() returns R with side_effect E; } }\ntype R { ok: Boolean; }\n";
+        var e = (EntityDecl)ParseOk(src).Declarations[0];
+        e.Commands.Should().HaveCount(2);
+        e.Commands[0].ReturnsType.Should().Be("R");
+        e.Commands[0].SideEffectEvent.Should().BeNull();
+        e.Commands[1].SideEffectEvent.Should().Be("E");
+    }
+
+    [Theory]
+    [InlineData("with;")]
+    [InlineData("with side_effect;")]
+    [InlineData("side_effect E;")]
+    public void Command_HalfWrittenSideEffect_IsAnError(string clause)
+    {
+        var src = "entity X version 1 { identity id: UUID; events { E {}; } commands { Do() returns R " + clause + " } }\ntype R { ok: Boolean; }\n";
+        Parser.Parse("Fixture.gravity", src).Diagnostics.Should().NotBeEmpty();
+    }
+
     [Theory]
     [InlineData("Employee.gravity")]
     [InlineData("Project.gravity")]

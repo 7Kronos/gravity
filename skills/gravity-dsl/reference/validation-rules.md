@@ -85,12 +85,13 @@ toolchain "refuses breaking changes without a `deprecates` clause + window."
 **Lifecycle**
 - [ ] Every transition `From`/`To` is a declared state.
 - [ ] Every transition `on` event is a declared event.
-- [ ] Every command `side_effect` is a declared event.
+- [ ] Every command `side_effect` that is stated is a declared event.
 - [ ] Every reachable state has an incoming transition (else `VAL004` warning).
 
 **Syntax punctuation**
 - [ ] Each event is `Name { ... };` — trailing `;` after `}` (or `Name {};`).
-- [ ] Command args have no trailing `;`; the command ends `... side_effect E;`.
+- [ ] Command args have no trailing `;`; the command ends `... side_effect E;`, or
+      `... returns R;` when it has none.
 - [ ] Fields and the state list end with `;`.
 
 **Annotations**

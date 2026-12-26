@@ -38,6 +38,7 @@ entity Worker version 1 {
   }
   commands {
     Pause(reason: String) returns PauseResult with side_effect Hired;
+    CanPause() returns PauseResult;
   }
 }";
         var parsed = Parser.Parse("Fixture.gravity", src);
@@ -84,6 +85,15 @@ entity Worker version 1 {
         var files = await Emit(emitCommands);
 
         files.Should().ContainKey("WorkerCommands.cs");
+    }
+
+    [Fact]
+    public async Task ACommandWithoutSideEffect_NamesNone()
+    {
+        var commands = (await Emit(emitCommands: true))["WorkerCommands.cs"];
+
+        commands.Should().Contain("/// Side effect: Hired\n");
+        commands.Should().Contain("/// Returns: PauseResult\n/// </summary>\npublic sealed record CanPause()");
     }
 
     [Fact]

@@ -191,7 +191,10 @@ internal static class Renderers
             sb.Append("/// <summary>\n");
             sb.Append("/// Command on <see cref=\"").Append(entity.Name).Append("\"/>.\n");
             sb.Append("/// Returns: ").Append(cmd.ReturnsType).Append('\n');
-            sb.Append("/// Side effect: ").Append(cmd.SideEffectEvent).Append('\n');
+            if (cmd.SideEffectEvent is not null)
+            {
+                sb.Append("/// Side effect: ").Append(cmd.SideEffectEvent).Append('\n');
+            }
             sb.Append("/// </summary>\n");
             sb.Append("public sealed record ").Append(cmd.Name).Append('(');
             for (int j = 0; j < cmd.Arguments.Length; j++)

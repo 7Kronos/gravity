@@ -178,7 +178,10 @@ internal static class EntityOutlineRenderer
                 sb.Append(Lf);
             }
             sb.Append("returns: ").Append(cmd.ReturnsType).Append(Lf);
-            sb.Append("with side_effect: ").Append(cmd.SideEffectEvent).Append(Lf);
+            if (cmd.SideEffectEvent is not null)
+            {
+                sb.Append("with side_effect: ").Append(cmd.SideEffectEvent).Append(Lf);
+            }
             sb.Append(Lf);
         }
     }

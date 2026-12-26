@@ -98,7 +98,7 @@ Event        = IDENT '{' Field* '}' ';' ;          (* note trailing ';' *)
 Commands     = 'commands' '{' Command* '}' ;
 Command      = IDENT '(' ( Arg ( ',' Arg )* )? ')'
                'returns' IDENT                      (* bare name, no @N *)
-               'with' 'side_effect' IDENT ';' ;
+               ( 'with' 'side_effect' IDENT )? ';' ;
 Arg          = IDENT ':' TypeRef ;                  (* no trailing ';' *)
 
 (* ---------- types ---------- *)

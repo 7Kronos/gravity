@@ -19,9 +19,9 @@ namespace Gravity.Dsl.Tests;
 public sealed class AstStabilityTests
 {
     [Fact]
-    public void AstVersion_IsLockedAt_1_1_0()
+    public void AstVersion_IsLockedAt_1_2_0()
     {
-        AstVersion.Value.Should().Be("1.1.0");
+        AstVersion.Value.Should().Be("1.2.0");
     }
 
     // TODO: requires vendored 1.0.0 Gravity.Dsl.Ast.dll once Phase 10 OSS launch

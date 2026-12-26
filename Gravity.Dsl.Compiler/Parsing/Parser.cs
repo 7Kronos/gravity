@@ -558,15 +558,19 @@ public static class Parser
             // FR-100 / T106a: version suffix is not permitted on command return types
             // (CommandDecl.ReturnsType is a bare string in the v1 AST).
             RefuseVersionSuffix(s, "version suffix is not permitted on command return types");
-            s.Expect(TokenKind.With);
-            s.Expect(TokenKind.SideEffect);
-            var evtTok = s.Expect(TokenKind.Identifier);
+            string? sideEffect = null;
+            if (s.Peek().Kind == TokenKind.With)
+            {
+                s.Expect(TokenKind.With);
+                s.Expect(TokenKind.SideEffect);
+                sideEffect = s.Expect(TokenKind.Identifier).Lexeme;
+            }
             s.Expect(TokenKind.Semicolon);
             b.Add(new CommandDecl(
                 nameTok.Lexeme,
                 args.ToImmutable(),
                 returnsTok.Lexeme,
-                evtTok.Lexeme,
+                sideEffect,
                 ImmutableArray<AnnotationDecl>.Empty,
                 nameTok.Span));
         }
