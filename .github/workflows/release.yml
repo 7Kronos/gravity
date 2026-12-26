@@ -24,11 +24,13 @@ jobs:
     name: pack + push to NuGet
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Optional: gate behind an environment so the NUGET_API_KEY secret is
-    # only available from this workflow context. Configure the
-    # `nuget-release` environment in repo settings with required reviewers
-    # if you want manual approval before publish.
+    # The nuget.org Trusted Publishing policy can be restricted to this
+    # environment. Add required reviewers to it in the repo settings if you
+    # want manual approval before publish.
     environment: nuget-release
+    permissions:
+      contents: read
+      id-token: write   # nuget.org Trusted Publishing: proves this workflow's identity
 
     steps:
       - name: Checkout
@@ -127,16 +129,20 @@ jobs:
       - name: Exclude sample emitter from NuGet push
         run: rm -f artifacts/nupkgs/Gravity.Dsl.Emitter.Sample.Outline.*.nupkg
 
+      # Trusted Publishing: nuget.org exchanges this job's identity for a key valid
+      # one hour, so no API key is stored here. Its policy names this repository,
+      # this file (release.yml) and the nuget-release environment; renaming any of
+      # them breaks the push until the policy on nuget.org is changed.
+      - name: Log in to NuGet (Trusted Publishing)
+        id: nuget
+        uses: NuGet/login@v1
+        with:
+          user: 7Kronos
+
       - name: Push to NuGet
         env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
         run: |
-          if [ -z "$NUGET_API_KEY" ]; then
-            echo "ERROR: NUGET_API_KEY secret is not set." >&2
-            echo "Configure it in repo Settings -> Secrets and variables -> Actions" >&2
-            echo "(or in the 'nuget-release' environment)." >&2
-            exit 1
-          fi
           dotnet nuget push "artifacts/nupkgs/*.nupkg" \
             --api-key "$NUGET_API_KEY" \
             --source https://api.nuget.org/v3/index.json \
