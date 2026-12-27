@@ -13,8 +13,7 @@ namespace Gravity.Dsl.Tests.Resolution;
 /// <summary>
 /// Phase 8 (P8b) resolver tests for multi-version coexistence (FR-120..FR-127).
 /// Pins AC-8.7 (chained coexistence), AC-8.8 first half (RES004 on broken chain),
-/// AC-8.13 (unqualified resolves to max, qualified exact, missing-version RES003),
-/// and AC-8.13b (imports-transitive scope filtering).
+/// AC-8.13 (unqualified refused, qualified exact, missing-version RES003).
 /// </summary>
 public sealed class MultiVersionResolverTests
 {
@@ -108,23 +107,20 @@ public sealed class MultiVersionResolverTests
         // which has zero fatal diagnostics; RES004 here is fatal so model is null.
     }
 
-    // ---- T129: unqualified -> max, qualified -> exact, missing-version RES003 (AC-8.13) ----
+    // ---- T129: unqualified -> RES007, qualified -> exact, missing-version RES003 (AC-8.13) ----
 
+    /// <summary>A version appearing later must not silently move an existing reference (ADR 0001).</summary>
     [Fact]
-    public void Unqualified_ResolvesToMaxVersion()
+    public void Unqualified_ReferenceToSeveralVersions_IsRes007()
     {
         var root = Root();
-        var path = Path.Combine(root, "unqualified_resolves_to_max.gravity");
-        var files = ParseAll(path);
-        var (result, bindings) = ResolveWithBindings(files, root);
+        var files = ParseAll(Path.Combine(root, "unqualified_is_refused.gravity"));
+        var result = Resolver.Resolve(files, root);
 
-        result.Diagnostics.Should().BeEmpty();
-        result.Model.Should().NotBeNull();
-
-        // Find the unqualified Project ref on Holder.lead_project; it must bind to (ops.Project, 2).
-        var named = FindPropertyTypeRef(files[0], holderEntity: "Holder", propertyName: "lead_project");
-        bindings.TryGetValue(named, out var key).Should().BeTrue();
-        key.Should().Be(new DeclKey("ops.Project", 2));
+        var error = result.Diagnostics.Should().ContainSingle().Which;
+        error.RuleId.Should().Be("RES007");
+        error.Severity.Should().Be(DiagnosticSeverity.Error);
+        error.Message.Should().Contain("write 'Project@1' to keep what it meant before version 2");
     }
 
     [Fact]
@@ -133,15 +129,14 @@ public sealed class MultiVersionResolverTests
         var root = Root();
         var path = Path.Combine(root, "qualified_resolves_exact.gravity");
         var files = ParseAll(path);
-        var (result, bindings) = ResolveWithBindings(files, root);
+        var result = Resolver.Resolve(files, root);
 
         result.Diagnostics.Should().BeEmpty();
         result.Model.Should().NotBeNull();
 
         var named = FindPropertyTypeRef(files[0], holderEntity: "Holder", propertyName: "lead_project_legacy");
         named.Version.Should().Be(1);
-        bindings.TryGetValue(named, out var key).Should().BeTrue();
-        key.Should().Be(new DeclKey("ops.Project", 1));
+        result.Model!.Bindings.TargetOf(named).Should().Be(new DeclKey("ops.Project", 1));
     }
 
     [Fact]
@@ -159,35 +154,21 @@ public sealed class MultiVersionResolverTests
         res003[0].Message.Should().Contain("is not declared");
     }
 
-    // ---- AC-8.13b: cross-file imports-transitive scope ----
-
+    /// <summary>Which versions a file imports does not decide what its references mean.</summary>
     [Fact]
-    public void CrossFileImports_UnqualifiedBindsToImportedVersionOnly()
+    public void CrossFileImports_UnqualifiedIsRefusedWhateverIsImported()
     {
         var crossRoot = Path.Combine(Root(), "cross_file_imports");
-        var aPath = Path.Combine(crossRoot, "a.gravity");
-        var v1Path = Path.Combine(crossRoot, "defs_v1.gravity");
-        var v2Path = Path.Combine(crossRoot, "defs_v2.gravity");
-        var files = ParseAll(aPath, v1Path, v2Path);
-        var (result, bindings) = ResolveWithBindings(files, crossRoot);
+        var files = ParseAll(
+            Path.Combine(crossRoot, "a.gravity"),
+            Path.Combine(crossRoot, "defs_v1.gravity"),
+            Path.Combine(crossRoot, "defs_v2.gravity"));
+        var result = Resolver.Resolve(files, crossRoot);
 
-        // Model-wide: Project@1 and Project@2 coexist with a deprecates chain -> zero RES004.
-        result.Diagnostics.Where(d => d.RuleId == "RES004").Should().BeEmpty();
-        result.Model.Should().NotBeNull();
-        result.Model!.VersionIndex["ops.Project"].ToArray().Should().Equal(new[] { 1, 2 });
-
-        // File a.gravity imports only defs_v1; the unqualified Project ref in a.gravity binds to v1.
-        var aFile = files.First(f => f.Path == aPath);
-        var named = FindPropertyTypeRef(aFile, holderEntity: "Holder", propertyName: "lead_project");
-        bindings.TryGetValue(named, out var key).Should().BeTrue();
-        key.Should().Be(new DeclKey("ops.Project", 1));
+        result.Diagnostics.Select(d => d.RuleId).Should().Equal("RES007");
     }
 
     // ---- helpers ----
-
-    private static (ResolveResult Result, IReadOnlyDictionary<NamedTypeRef, DeclKey> Bindings)
-        ResolveWithBindings(IReadOnlyList<SourceFile> files, string inputRoot)
-        => Resolver.ResolveWithBindings(files, inputRoot);
 
     private static NamedTypeRef FindPropertyTypeRef(SourceFile file, string holderEntity, string propertyName)
     {

@@ -36,4 +36,10 @@ public static class CliRuleIds
     /// item points at a missing path. Exits with code 2 (CLI usage error).
     /// </summary>
     public const string Cli004 = "CLI004";
+
+    /// <summary>
+    /// A <c>gravc lock</c> verb cannot do what was asked, for a reason that is not a difference
+    /// between the source and the lock (those are <c>LOCK004</c> to <c>LOCK007</c>).
+    /// </summary>
+    public const string Cli005 = "CLI005";
 }

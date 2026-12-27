@@ -27,8 +27,22 @@ emit diagnostics with a stable rule id, a `path:line:col` span, and a severity
 | PARSE008 | Error | Duplicate annotation argument key. |
 | PARSE009 | Error | Expected an annotation value (string, integer, decimal, bool, or identifier). |
 | PARSE010 | Error | Maximum nesting depth exceeded. |
-| PARSE020 | Error | Bad `version` / `@N` suffix: not a positive integer, leading zero, whitespace after `@`, on a primitive, on a relation target, or on a command `returns` type. |
+| PARSE020 | Error | Bad `version` / `@N` suffix: not a positive integer, leading zero, whitespace after `@`, on a primitive, or a minor where only a major is allowed (type, enum, `deprecates`, reference). |
 | PARSE021 | Error | Annotation integer value out of `Int64` range. |
+| PARSE022 | Error | Malformed `migrate` step. |
+
+## Name resolution (`RES`)
+
+| Id     | Severity | Meaning |
+|--------|----------|---------|
+| RES001 | Error    | Circular import. |
+| RES002 | Error    | An import that cannot be resolved. |
+| RES003 | Error    | A name, or the version of it a reference pins, is not declared in scope. |
+| RES004 | Error    | A declaration appears twice, or two of its versions are not joined by `deprecates`. |
+| RES005 | Error    | A name imported from two files. |
+| RES006 | Error    | An import outside the input root. |
+| RES007 | Error    | A reference without `@N` to a declaration that has several versions. |
+| RES008 | Error    | Two members of one kind under one name (fields, values, states, events, commands). |
 
 ## Semantic validation (`VAL`)
 
@@ -42,7 +56,7 @@ emit diagnostics with a stable rule id, a `path:line:col` span, and a severity
 | VAL004 | Warning  | A declared state (other than the first) has no incoming transition. |
 | VAL005 | Warning  | The `identity` field type is not `UUID` (UUID recommended). |
 | VAL006 | Error    | Annotation namespace is not claimed by any registered emitter. |
-| VAL009 | Error    | `deprecates ... until` date is not a well-formed / valid `YYYY-MM-DD`. |
+| VAL009 | Error    | A `deprecates ... until` date that was written is not a well-formed / valid `YYYY-MM-DD`. |
 | VAL010 | Error    | A relation combines `?` (optional) with `cardinality many`. |
 | VAL031 | Error    | A `Map<K, V>` key type is not a non-optional, non-array scalar primitive. |
 
@@ -51,12 +65,13 @@ emit diagnostics with a stable rule id, a `path:line:col` span, and a severity
 
 ### Phase 8 — additive-only / breaking-change rules
 
-These compare a higher version against the one it `deprecates`. They are how the
-toolchain "refuses breaking changes without a `deprecates` clause + window."
+These compare a higher major against the one it `deprecates`, once the steps of its
+`migrate` block are applied: what they report is **undeclared**. The lock (`LOCK005`)
+uses the same rules for an edit in place.
 
 | Id     | Severity | Meaning |
 |--------|----------|---------|
-| VAL020 | Error    | Field removed (entity property, value-type field, or event payload field). |
+| VAL020 | Error    | Field removed (entity property, value-type field, or event payload field), or another field became the identity. |
 | VAL021 | Error    | Type narrowed on a surviving field (e.g. `Long`→`Int`, optional lost, array lost, `DateTime`→`Date`). |
 | VAL022 | Error    | A lifecycle state was removed. |
 | VAL023 | Error    | A command was removed. |
@@ -66,7 +81,35 @@ toolchain "refuses breaking changes without a `deprecates` clause + window."
 | VAL027 | Error    | The `deprecates` chain is broken (a skipped link). |
 | VAL028 | Error    | `deprecates` names a version that does not exist. |
 | VAL029 | Error    | `deprecates` references itself / a forward version. |
-| VAL030 | Error    | The deprecation window has expired (the `until` date is in the past). |
+| VAL030 | Error    | The deprecation window has expired (the `until` date is in the past). Never without a date. |
+| VAL032 | Error    | A required field, or a required single relation, was added without a default. |
+| VAL033 | Error    | The type of a surviving field changed without being narrowed, a wider one included. |
+| VAL034 | Error    | An enum value was removed. |
+| VAL035 | Error    | An enum value or a state was added without a `fallback`. |
+| VAL036 | Error    | The answer or the side effect of a command changed. |
+| VAL037 | Error    | A `migrate` step names nothing, contradicts another, or describes no difference; or the block has no `deprecates`. |
+| VAL038 | Error    | A literal is not a value of its type (default, `add`, `remove`). |
+| VAL039 | Error    | A `fallback` names an undeclared value, itself, or leads to nothing the older major knows. |
+| VAL040 | Error    | A difference no other rule names: a changed default or fallback, another order of enum values or states. Reported in place only. |
+
+## Lock file (`LOCK`)
+
+`gravity.lock` holds the accepted contracts of the model. Each message names the
+command or the edit that settles it.
+
+| Id      | Severity | Meaning |
+|---------|----------|---------|
+| LOCK001 | Error | There is no lock file, or more than one. If the model ever had one, restore it from version control or move it to the place the message names. `gravc lock create --input <dir>` is for a model that never had any. |
+| LOCK002 | Error | The lock file cannot be read, or a merge or an edit altered a shipped shape. Keep each contract from the side that shipped it. |
+| LOCK003 | Error | The lock file has a format this `gravc` does not know. |
+| LOCK004 | Error | An acceptable change, or a changed `migrate` step, is not accepted yet: `gravc lock accept`. |
+| LOCK005 | Error | A major change to a shipped version, or a version number used a second time: put it back, or declare the next major. |
+| LOCK006 | Error | The minor in the source is not the one the change calls for. |
+| LOCK007 | Error | A version in the lock is gone from the source: put it back, `accept` if it never shipped, `retire` if it did. |
+| LOCK008 | Error | `check --shipped` only: an accepted version was never shipped. |
+
+The C# emitter adds `CSE001` (error): two declarations would generate one C# name,
+such as a declared `MoneyV2` beside `Money` version 2.
 
 ## Pre-flight checklist (run before claiming a `.gravity` file is valid)
 
@@ -79,7 +122,8 @@ toolchain "refuses breaking changes without a `deprecates` clause + window."
 **Types**
 - [ ] Every primitive is one of the eight exact spellings.
 - [ ] `@N` only on named refs, adjacent to `@`, no leading zero, before `?`/`[]`.
-- [ ] No `@N` on primitives, relation targets, or command `returns`.
+- [ ] No `@N` on primitives.
+- [ ] Every reference to a declaration with several versions has its `@N`.
 - [ ] No `[]` on a relation target; no `?` + `cardinality many`.
 
 **Lifecycle**
@@ -98,8 +142,13 @@ toolchain "refuses breaking changes without a `deprecates` clause + window."
 - [ ] Namespaces are claimed by an emitter; no duplicate argument keys.
 
 **Versioning**
-- [ ] Breaking changes carry a `deprecates version M until "YYYY-MM-DD"` with a
-      valid, future date and an unbroken chain.
+- [ ] A major change is a new major, chained with `deprecates version M`, with a
+      `migrate` step for every difference that is not derived.
+- [ ] An `until` date, if written, is valid and in the future.
+- [ ] A minor change to a shipped entity raises its minor by one, and so does a
+      minor change to a type or enum for **every** entity that carries it.
+- [ ] New enum values and states come last and have a `fallback`.
+- [ ] `gravity.lock` was updated by `gravc lock accept`, never by hand.
 
 **Formatting** (see `canonical-format.md`)
 - [ ] 4-space indent, LF, one blank line between sections/decls, single trailing

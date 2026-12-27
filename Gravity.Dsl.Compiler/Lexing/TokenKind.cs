@@ -29,6 +29,7 @@ internal enum TokenKind
     Dot,           // .
     LAngle,        // <  (opens a Map<...> type)
     RAngle,        // >  (closes a Map<...> type)
+    Equals,        // =  (field default, migration value)
 
     // Reserved words (FR-004)
     Namespace,

@@ -85,26 +85,21 @@ public sealed class VersionDiffTests
     public void Val021_NamedTypeVersionDecrease_EmitsVal021_NamingMoneyAtTwoToOne()
     {
         // FR-131 named-named narrowing: Money@2 -> Money@1 is a version decrease.
-        // The Money type itself is a multi-version value-type so RES004 will fire
-        // (value types cannot carry a deprecates clause in v1), but RES004 does
-        // not void the model and the breaking-change pass still runs on Invoice.
         var diags = RunOnFixture("val021_version_decrease.gravity");
         var v21 = diags.Where(d => d.RuleId == "VAL021").ToList();
         v21.Should().ContainSingle();
         v21[0].Severity.Should().Be(DiagnosticSeverity.Error);
-        v21[0].Message.Should().Contain("Money@2 to Money@1");
+        v21[0].Message.Should().Contain("ops.Money@2 to ops.Money@1");
     }
 
     [Fact]
-    public void Val021_FieldRename_EmitsOnlyVal020_NoVal021Suppression()
+    public void Val021_FieldRename_EmitsVal020AndVal032_NotVal021()
     {
         // FR-131 rename suppression: a different name is reported as VAL020
-        // (removal of old_name); the addition of new_name is not flagged as a
-        // VAL021 narrowing because the rename is the add+remove pair, not a
-        // type change on a surviving same-named field.
+        // (removal of old_name) and VAL032 (new_name is required and has no value
+        // for old payloads), not as a VAL021 narrowing.
         var diags = RunOnFixture("val021_rename_emits_val020_not_val021.gravity");
-        diags.Should().ContainSingle(because: "exactly one diagnostic should fire (VAL020 on old_name)");
-        diags[0].RuleId.Should().Be("VAL020");
+        diags.Select(d => d.RuleId).Should().Equal("VAL020", "VAL032");
         diags[0].Message.Should().Contain("entity-property.old_name");
     }
 

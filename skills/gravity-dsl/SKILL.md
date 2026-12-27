@@ -70,9 +70,10 @@ entity Employee version 1 { /* ... */ }
 | `?[]`  | optional + array  | `Money?[]`     |
 | `@N`   | version-qualified | `Money@2`      |
 
-- `@N` may only appear on a **named** type reference (a value type or enum),
-  written **before** `?`/`[]` (`Money@2?[]`). It is **rejected** on primitives,
-  on relation targets, and on command `returns` types.
+- `@N` may appear on any **named** reference (fields, relation targets, `returns`),
+  written **before** `?`/`[]` (`Money@2?[]`). It is **rejected** on primitives.
+  It is required once the target has several versions (`RES007`); leave it out
+  before that.
 - `?` and `[]` may be written in either order in source, but canonical form is
   always `?[]`.
 
@@ -97,6 +98,10 @@ enum ContactMethod { Email, Phone, None }
 ```
 
 Both `type` and `enum` may carry an optional `version N` (default `1`).
+
+A field, property or argument may have a default: `currency: String = "EUR";`.
+Literals are strings, numbers, booleans, enum values, `null`, `[]` and `{}`
+(`VAL038` when it does not fit the type).
 
 ## Entity declaration
 
@@ -163,22 +168,59 @@ entity TimeEntry version 1 {
   - `with side_effect` is optional: the event the answering system publishes
     because it accepted the command. Leave it out when it publishes none.
   - The `side_effect` event, when stated, must be a declared event (`VAL003`).
-  - `returns` names a value type by bare name (no `@N`).
+  - `returns` names one type, with `@N` when that type has several versions.
 
-## Versioning & deprecation
+## Versioning, migration and the lock
+
+An entity's version is `major.minor` (`version 2` is 2.0). Types and enums have a
+major only. Majors coexist in the source, each chained to the previous one:
 
 ```gravity
+type Money version 2 deprecates version 1 {
+  amount: Decimal;
+  currency: String = "EUR";
+  migrate {
+    rename value to amount;
+  }
+}
+
 entity Employee version 2 deprecates version 1 until "2026-12-31" {
   // ...
+  migrate {
+    rename pay to salary;          // both ways
+    add grade = 1;                 // value when reading an old message
+    remove nickname = null;        // value an old reader gets
+    change code by hand;           // no derivation: the target supplies code
+    rename event Left to Departed { add reason = "none"; }
+    command Raise { change returns by hand; }
+  }
 }
 ```
 
-- Every entity declares `version N` (a positive integer). `type`/`enum` may too.
-- Additive changes within a chain are fine. **Breaking** changes (field removal,
-  type narrowing, lifecycle-state removal, command/event removal, command-arg
-  breaking changes) require a `deprecates version M until "YYYY-MM-DD"` clause,
-  else the toolchain refuses them (`VAL020`–`VAL030`).
-- The `until` date must be a valid `YYYY-MM-DD` calendar date (`VAL009`).
+- `until` is optional. When written it must be a valid date (`VAL009`), and the
+  build fails after it (`VAL030`).
+- Every difference between two majors is derived or declared (`VAL020`–`VAL036`).
+  Derived: optional or defaulted additions, new events and commands, raised pins.
+  A widened type is derived upward only: write `change x down by hand`.
+- A new enum value or state goes **last** and names its fallback, in a minor as in a
+  major: `Disputed fallback Pending`.
+- `gravity.lock`, in the root of the model, holds what was accepted. **Never edit
+  it.** After changing a model, choose:
+
+| The change to a **shipped** entity | Do |
+| --- | --- |
+| Optional or defaulted field, new event or command, new enum value with a fallback | Raise its minor by one, then `gravc lock accept`. For a shared type or enum, raise the minor of every entity that carries it: `gravc check` lists them. |
+| Anything else (removal, rename, type, order of enum values or states, default, answer, side effect) | Add a new major beside the old one, leave the old one as it is, pin the references, then `gravc lock accept`. |
+
+  An entity that never shipped takes any change with `gravc lock accept` alone.
+  Reordering fields, arguments, events, commands or relations needs nothing, but it
+  reorders the parameters of generated C# constructors.
+- A changed `migrate` step on a shipped major needs `gravc lock accept` only. Say so to
+  the author: it changes how stored messages are read.
+- Never run `gravc lock create` because a lock is missing: ask for the old one first. A new
+  one forgets what shipped.
+- Do not run `gravc lock ship` or `gravc lock retire` unless asked: they belong to the
+  release of the model.
 
 ## Annotations
 

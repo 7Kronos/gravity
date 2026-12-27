@@ -12,4 +12,11 @@ public sealed record ValueTypeDecl(
     ImmutableArray<FieldDecl> Fields,
     ImmutableArray<AnnotationDecl> Annotations,
     SourceSpan Span)
-    : TopLevelDecl(Name, Version, Span);
+    : TopLevelDecl(Name, Version, Span)
+{
+    /// <summary>The previous major this one follows, or <c>null</c> (ADR 0001).</summary>
+    public DeprecatesClause? Deprecates { get; init; }
+
+    /// <summary>The <c>migrate</c> block from the major named by <see cref="Deprecates"/>, or <c>null</c>.</summary>
+    public MigrateBlock? Migrate { get; init; }
+}

@@ -11,6 +11,8 @@
 
   <UsingTask TaskName="Gravity.Dsl.MsBuild.GravityDslGenTask"
              AssemblyFile="$(MSBuildThisFileDirectory)..\tasks\net9.0\Gravity.Dsl.MsBuild.dll" />
+  <UsingTask TaskName="Gravity.Dsl.MsBuild.GravityDslInputsTask"
+             AssemblyFile="$(MSBuildThisFileDirectory)..\tasks\net9.0\Gravity.Dsl.MsBuild.dll" />
 
   <!--
     Reference emitters bundled inside Gravity.Dsl.MsBuild's tasks/net9.0/. Consumers
@@ -29,15 +31,54 @@
                                Condition="Exists('$(MSBuildThisFileDirectory)..\tasks\net9.0\Gravity.Dsl.Emitter.PostgresDdl.dll')" />
   </ItemGroup>
 
+  <!--
+    Runs on every build so an up-to-date stamp cannot hide what the lock must catch: another
+    lock or another content, whatever its date, and a source file removed or renamed. All of it
+    is recorded in one file, whose timestamp moves when any of it changes.
+  -->
+  <Target Name="GravityDslCollectInputs" Condition=" '@(GravityDsl)' != '' ">
+    <GravityDslInputsTask Sources="@(GravityDsl)"
+                          LockFile="$(GravityDslLockFile)"
+                          ProjectDirectory="$(MSBuildProjectDirectory)"
+                          SourceListFile="$(IntermediateOutputPath)gravity-dsl.sources.txt">
+      <Output TaskParameter="ResolvedLockFile" PropertyName="_GravityDslResolvedLockFile" />
+    </GravityDslInputsTask>
+    <ItemGroup>
+      <FileWrites Include="$(IntermediateOutputPath)gravity-dsl.sources.txt" />
+    </ItemGroup>
+  </Target>
+
+  <!--
+    The last source file is gone but its lock is still there: nothing else in this file runs
+    without sources, so the removal would pass unnoticed.
+  -->
+  <Target Name="GravityDslRefuseEmptiedModel"
+          BeforeTargets="CoreCompile"
+          Condition=" '@(GravityDsl)' == '' And '$(GravityDslDisableDefaultItems)' != 'true' ">
+    <ItemGroup>
+      <_GravityDslOrphanLock Include="$(GravityDslLockFile)"
+                             Condition=" '$(GravityDslLockFile)' != '' And Exists('$(GravityDslLockFile)') " />
+      <_GravityDslOrphanLock Include="**/gravity.lock"
+                             Exclude="$(BaseOutputPath)**;$(BaseIntermediateOutputPath)**"
+                             Condition=" '$(GravityDslLockFile)' == '' " />
+    </ItemGroup>
+    <Error Code="LOCK007"
+           File="%(_GravityDslOrphanLock.FullPath)"
+           Text="this project has a lock file but no .gravity source left. Put the sources back, or delete the lock file with them"
+           Condition=" '@(_GravityDslOrphanLock)' != '' " />
+  </Target>
+
   <Target Name="GravityDslGenerate"
           BeforeTargets="CoreCompile"
+          DependsOnTargets="GravityDslCollectInputs"
           Condition=" '@(GravityDsl)' != '' "
-          Inputs="@(GravityDsl)"
+          Inputs="@(GravityDsl);$(_GravityDslResolvedLockFile);$(IntermediateOutputPath)gravity-dsl.sources.txt"
           Outputs="$(GravityDslOutputDir)\.gravity-stamp">
     <GravityDslGenTask Sources="@(GravityDsl)"
                        OutputDir="$(GravityDslOutputDir)"
                        ConfigFile="$(GravityDslConfig)"
                        AsOf="$(GravityDslAsOf)"
+                       LockFile="$(_GravityDslResolvedLockFile)"
                        ProjectDirectory="$(MSBuildProjectDirectory)"
                        EmitterAssemblies="@(GravityDslEmitterAssembly)" />
     <!-- FR-208: stamp file written last so MSBuild's Inputs/Outputs comparison can short-circuit

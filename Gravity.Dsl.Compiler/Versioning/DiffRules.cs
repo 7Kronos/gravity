@@ -15,7 +15,7 @@ namespace Gravity.Dsl.Compiler.Versioning;
 /// walk the full resolved model; the window check (VAL030) consumes the
 /// injected <see cref="DateOnly"/>.
 /// </summary>
-internal static class DiffRules
+internal static partial class DiffRules
 {
     // Container labels (FR-130 / FR-136).
     private const string ContainerEntityProperty = "entity-property";
@@ -29,20 +29,14 @@ internal static class DiffRules
     // ------- VAL020: field removed (FR-130) -------
 
     /// <summary>
-    /// Builds the canonical FR-130 VAL020 message body, with the FR-150 hint
-    /// appended uniformly across containers (entity-property, value-type-field,
-    /// event-payload). The hint names the prior version so a downstream reader
-    /// can find the field declaration without re-walking the source.
+    /// Builds the VAL020 message body. How to resolve it depends on who asks (a new major
+    /// declares it, an edit in place is refused), so the caller appends the fix.
     /// </summary>
-    private static string BuildVal020Message(string container, string qualifiedName,
-        string fqn, int vprev, int vnext)
+    private static string BuildVal020Message(string container, string qualifiedName, string fqn, int vnext)
     {
         return container + "." + qualifiedName + " was removed in " + fqn + "@"
             + vnext.ToString(CultureInfo.InvariantCulture)
-            + "; field removal is a breaking change"
-            + "; the prior version '" + fqn + "@" + vprev.ToString(CultureInfo.InvariantCulture)
-            + "' declared this field — keep it, mark it '?', or add a 'deprecates' chain and a future"
-            + " '@deprecated' field annotation when that lands";
+            + "; field removal is a breaking change";
     }
 
     public static void ApplyVal020(
@@ -58,7 +52,7 @@ internal static class DiffRules
                 sink.Add(new Diagnostic(
                     DiagnosticSeverity.Error,
                     RuleIds.Val020,
-                    BuildVal020Message(ContainerEntityProperty, removed, fqn, ep.Version, en.Version),
+                    BuildVal020Message(ContainerEntityProperty, removed, fqn, en.Version),
                     en.Span), fqn, en.Version);
             }
 
@@ -76,7 +70,7 @@ internal static class DiffRules
                         DiagnosticSeverity.Error,
                         RuleIds.Val020,
                         BuildVal020Message(ContainerEventPayload, prevEvt.Name + "." + pn,
-                            fqn, ep.Version, en.Version),
+                            fqn, en.Version),
                         nextEvt.Span), fqn, en.Version);
                 }
             }
@@ -91,7 +85,7 @@ internal static class DiffRules
                 sink.Add(new Diagnostic(
                     DiagnosticSeverity.Error,
                     RuleIds.Val020,
-                    BuildVal020Message(ContainerValueTypeField, pn, fqn, vp.Version, vn.Version),
+                    BuildVal020Message(ContainerValueTypeField, pn, fqn, vn.Version),
                     vn.Span), fqn, vn.Version);
             }
         }
@@ -278,7 +272,7 @@ internal static class DiffRules
             foreach (var na in nextArgs)
             {
                 if (prevByName.ContainsKey(na.Name)) continue;
-                if (IsOptional(na.Type)) continue;
+                if (Narrowing.Opt(na.Type) || na.Default is not null) continue;
                 sink.Add(new Diagnostic(
                     DiagnosticSeverity.Error,
                     RuleIds.Val026,
@@ -304,12 +298,12 @@ internal static class DiffRules
                 int prev = versions[i - 1];
                 int next = versions[i];
                 if (!model.Declarations.TryGetValue(new DeclKey(fqn, next), out var nextDecl)) continue;
-                if (nextDecl is not EntityDecl ent || ent.Deprecates is not { } dep) continue;
+                if (nextDecl.DeprecatesClause() is not { } dep) continue;
                 // VAL027 only fires when the chain points further back than the
                 // immediately-preceding version. Pointing to a non-existent version
                 // is VAL028; self/forward is VAL029. Pointing to the right prev is OK.
                 if (dep.Version == prev) continue;
-                if (dep.Version >= ent.Version) continue;                    // VAL029 territory
+                if (dep.Version >= next) continue;                    // VAL029 territory
                 bool depIsDeclaredEarlier = false;
                 for (int j = 0; j < i; j++)
                 {
@@ -333,7 +327,8 @@ internal static class DiffRules
     {
         foreach (var kv in model.Declarations)
         {
-            if (kv.Value is not EntityDecl ent || ent.Deprecates is not { } dep) continue;
+            var ent = kv.Value;
+            if (ent.DeprecatesClause() is not { } dep) continue;
             var fqn = kv.Key.Fqn;
             if (!model.VersionIndex.TryGetValue(fqn, out var versions)) continue;
             bool found = false;
@@ -357,13 +352,14 @@ internal static class DiffRules
     {
         foreach (var kv in model.Declarations)
         {
-            if (kv.Value is not EntityDecl ent || ent.Deprecates is not { } dep) continue;
+            var ent = kv.Value;
+            if (ent.DeprecatesClause() is not { } dep) continue;
             if (dep.Version < ent.Version) continue;
             var fqn = kv.Key.Fqn;
             sink.Add(new Diagnostic(
                 DiagnosticSeverity.Error,
                 RuleIds.Val029,
-                "entity " + fqn + "@" + ent.Version.ToString(CultureInfo.InvariantCulture)
+                Label(ent) + " " + fqn + "@" + ent.Version.ToString(CultureInfo.InvariantCulture)
                     + " may not deprecate version " + dep.Version.ToString(CultureInfo.InvariantCulture)
                     + "; " + dep.Version.ToString(CultureInfo.InvariantCulture)
                     + " must be strictly less than " + ent.Version.ToString(CultureInfo.InvariantCulture),
@@ -377,10 +373,11 @@ internal static class DiffRules
     {
         foreach (var kv in model.Declarations)
         {
-            if (kv.Value is not EntityDecl ent || ent.Deprecates is not { } dep) continue;
+            var ent = kv.Value;
+            if (ent.DeprecatesClause() is not { } dep) continue;
             // Phase 0–3 VAL009 already gates well-formedness; ParseExact is safe here,
             // and a well-formedness failure earlier in the pipeline means we never reach
-            // this code with an invalid string.
+            // this code with an invalid string. Without a date the deprecation never expires.
             if (!DateOnly.TryParseExact(
                     dep.UntilIso8601, "yyyy-MM-dd",
                     CultureInfo.InvariantCulture, DateTimeStyles.None, out var until))
@@ -403,15 +400,14 @@ internal static class DiffRules
 
     // ------- helpers -------
 
-    private static IEnumerable<string> NamesIn(IEnumerable<string> names) => names;
-
-    private static bool IsOptional(TypeRef t) => t switch
+    private static string Label(TopLevelDecl decl) => decl switch
     {
-        PrimitiveTypeRef p => p.IsOptional,
-        NamedTypeRef n => n.IsOptional,
-        MapTypeRef m => m.IsOptional,
-        _ => false
+        ValueTypeDecl => "type",
+        EnumDecl => "enum",
+        _ => "entity"
     };
+
+    private static IEnumerable<string> NamesIn(IEnumerable<string> names) => names;
 
     /// <summary>
     /// Walks every <paramref name="prev"/> field, and when a same-named field exists in

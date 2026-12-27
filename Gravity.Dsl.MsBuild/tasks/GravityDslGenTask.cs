@@ -32,6 +32,12 @@ public sealed class GravityDslGenTask : MsBuildTask
     /// <summary>Explicit path to a <c>.gravity.yaml</c> file (FR-203); empty falls back to default discovery.</summary>
     public string ConfigFile { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Lock file of the model (ADR 0001), resolved by <see cref="GravityDslInputsTask"/>.
+    /// Empty looks it up the same way.
+    /// </summary>
+    public string LockFile { get; set; } = string.Empty;
+
     /// <summary><c>--as-of YYYY-MM-DD</c> equivalent (FR-233); empty defaults to today (UTC).</summary>
     public string AsOf { get; set; } = string.Empty;
 
@@ -94,6 +100,10 @@ public sealed class GravityDslGenTask : MsBuildTask
                 .ToList();
         }
 
+        // The lock covers the whole model, whatever groups it is compiled in.
+        var allSources = Sources.Select(i => i.GetMetadata("FullPath")).Distinct(StringComparer.Ordinal).ToList();
+        string lockFile = GravityDslInputsTask.ResolveLock(LockFile, allSources, ProjectDirectory);
+
         // FR-202: group inputs by (resolved Output override, Emitter whitelist) so per-item
         // metadata actually flows through to the emitter host. Items without metadata share
         // the task-level OutputDir / no-emitter-filter group.
@@ -124,7 +134,9 @@ public sealed class GravityDslGenTask : MsBuildTask
                 currentDate: currentDate,
                 configFile: configFile,
                 emitterFilter: emitterFilter,
-                extraEmitterAssemblies: extraEmitterAssemblies).GetAwaiter().GetResult();
+                extraEmitterAssemblies: extraEmitterAssemblies,
+                lockFile: lockFile,
+                modelInputs: allSources).GetAwaiter().GetResult();
 
             foreach (var d in result.Diagnostics)
             {

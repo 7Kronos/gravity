@@ -64,6 +64,9 @@ consumer of the feature, the EzyFlow canonical domain (canonical-domain ADR 0005
   error: a missing lock must never read as "nothing to check". A model creates its lock once,
   with an explicit command that accepts the current shapes as unshipped.
 - A model with a single version of everything never writes a version on a reference.
+- All nine points are built (AST 1.3.0). The syntax, the commands and the table of minor and major
+  changes are in `docs/specs.md` §4.4. Lifecycle states follow the rule of enum values in point 6,
+  since every target generates them as an enum.
 
 Sources: `docs/specs.md` §4.4; `Gravity.Dsl.Compiler/Versioning/VersionDiff.cs`, `DiffRules.cs`;
 `Validation/RuleIds.cs`; `Parsing/Parser.cs`; `Resolution/Resolver.cs`; canonical-domain ADR 0005

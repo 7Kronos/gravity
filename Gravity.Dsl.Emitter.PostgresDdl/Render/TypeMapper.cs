@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using Gravity.Dsl.Ast;
 using Gravity.Dsl.Compiler.Resolution;
 using Gravity.Dsl.Compiler.Versioning;
@@ -36,7 +37,8 @@ internal static class TypeMapper
         TypeRef typeRef,
         PostgresDdlEmitterConfig cfg,
         IReadOnlySet<string> multiVersionFqns,
-        IReadOnlyDictionary<string, SourceFile> declToFile)
+        IReadOnlyDictionary<string, SourceFile> declToFile,
+        ModelBindings bindings)
     {
         switch (typeRef)
         {
@@ -47,7 +49,7 @@ internal static class TypeMapper
             }
             case NamedTypeRef n:
             {
-                string typeName = ResolveNamedTypeName(n, cfg, multiVersionFqns, declToFile);
+                string typeName = ResolveNamedTypeName(n, cfg, multiVersionFqns, declToFile, bindings);
                 return n.IsArray ? typeName + "[]" : typeName;
             }
             case MapTypeRef m:
@@ -73,9 +75,14 @@ internal static class TypeMapper
         NamedTypeRef n,
         PostgresDdlEmitterConfig cfg,
         IReadOnlySet<string> multiVersionFqns,
-        IReadOnlyDictionary<string, SourceFile> declToFile)
+        IReadOnlyDictionary<string, SourceFile> declToFile,
+        ModelBindings bindings)
     {
         string snake = Identifier.ToSnakeCase(n.Name);
+        if (Pinned(bindings.TargetOf(n), n.Name, multiVersionFqns) is { } pinned)
+        {
+            return cfg.Schema + "." + snake + VersionSuffix(pinned, multiVersionFqns);
+        }
         // Try to resolve the FQN by scanning declToFile. The same simple-name
         // may be present in multiple namespaces; we walk the keys looking for
         // a match. This is O(N) per reference but N is small (declaration
@@ -99,6 +106,17 @@ internal static class TypeMapper
         }
         return cfg.Schema + "." + snake;
     }
+
+    /// <summary>
+    /// What a reference is bound to, once a declaration of that name has several versions. A
+    /// model without any keeps the name lookup it always had.
+    /// </summary>
+    private static DeclKey? Pinned(DeclKey? bound, string name, IReadOnlySet<string> multiVersionFqns) =>
+        bound is not null && multiVersionFqns.Any(f => f == name || f.EndsWith("." + name, StringComparison.Ordinal))
+            ? bound : null;
+
+    private static string VersionSuffix(DeclKey key, IReadOnlySet<string> multiVersionFqns) =>
+        multiVersionFqns.Contains(key.Fqn) ? "_v" + key.Version.ToString(CultureInfo.InvariantCulture) : string.Empty;
 
     /// <summary>
     /// Result of mapping a <see cref="RelationDecl"/> to a PG column.
@@ -142,16 +160,21 @@ internal static class TypeMapper
         PostgresDdlEmitterConfig cfg,
         ResolvedModel model)
     {
+        if (Pinned(model.Bindings.TargetOf(relation), relation.TargetEntity, multiVersionFqns) is { } pinned
+            && model.Declarations[pinned] is EntityDecl pinnedEntity)
+        {
+            return MapType(pinnedEntity.Identity.Type, cfg, multiVersionFqns, declToFile, model.Bindings);
+        }
         string? fqn = ResolveTargetFqn(relation.TargetEntity, referrerKey.Fqn, declToFile);
         if (fqn is not null)
         {
-            // Identity type is stable across an FQN's versions; first match wins.
+            // Single version: the only match.
             foreach (var kv in model.Declarations)
             {
                 if (kv.Value is EntityDecl target
                     && string.Equals(kv.Key.Fqn, fqn, StringComparison.Ordinal))
                 {
-                    return MapType(target.Identity.Type, cfg, multiVersionFqns, declToFile);
+                    return MapType(target.Identity.Type, cfg, multiVersionFqns, declToFile, model.Bindings);
                 }
             }
         }
@@ -169,43 +192,19 @@ internal static class TypeMapper
 
     /// <summary>
     /// Resolve a foreign-key target table name for a cardinality-one relation.
-    /// When the target FQN is multi-version (FR-425), the FK targets the
-    /// version that matches the referrer's version (typical "same-vintage"
-    /// migration), falling back to the highest version in scope when the
-    /// matching version is absent. Single-version FQNs keep the unqualified
+    /// When the target FQN is multi-version (FR-425), the FK targets the table of
+    /// the major the relation pins. Single-version FQNs keep the unqualified
     /// table name.
     /// </summary>
     public static string ResolveFkTargetTable(
         RelationDecl relation,
-        DeclKey referrerKey,
-        IReadOnlyDictionary<string, SourceFile> declToFile,
         IReadOnlySet<string> multiVersionFqns,
         ResolvedModel model)
     {
         string baseSnake = Identifier.ToSnakeCase(relation.TargetEntity);
-        string? fqn = ResolveTargetFqn(relation.TargetEntity, referrerKey.Fqn, declToFile);
-        if (fqn is null || !multiVersionFqns.Contains(fqn))
-        {
-            return baseSnake;
-        }
-
-        // Pick the version matching the referrer; otherwise the highest
-        // available version (the documented latest-version rule from Phase 8
-        // FR-126 — the resolver's "max declared version" semantics).
-        int targetVersion = -1;
-        foreach (var kv in model.Declarations)
-        {
-            if (!string.Equals(kv.Key.Fqn, fqn, StringComparison.Ordinal)) continue;
-            if (kv.Key.Version == referrerKey.Version)
-            {
-                targetVersion = kv.Key.Version;
-                break;
-            }
-            if (kv.Key.Version > targetVersion) targetVersion = kv.Key.Version;
-        }
-        return targetVersion < 0
-            ? baseSnake
-            : baseSnake + "_v" + targetVersion.ToString(CultureInfo.InvariantCulture);
+        return Pinned(model.Bindings.TargetOf(relation), relation.TargetEntity, multiVersionFqns) is { } pinned
+            ? baseSnake + VersionSuffix(pinned, multiVersionFqns)
+            : baseSnake;
     }
 
     /// <summary>

@@ -57,8 +57,7 @@ public sealed class MsBuildSmokeTests
             // Minimal Gravity source — one entity with property + lifecycle (mirrors
             // the Phase 9 spike fixture at /tmp/phase9-spike/registry/Employee.gravity
             // verbatim so any divergence between this test and the spike is visible).
-            File.WriteAllText(Path.Combine(consumerDir, "registry", "Employee.gravity"),
-                Fixtures.MinimalEmployeeGravity);
+            Fixtures.WriteMinimalModel(Path.Combine(consumerDir, "registry"));
 
             // Step 3. dotnet build the consumer. The GravityDslGenerate target runs
             // before CoreCompile, writes generated .cs under obj/Generated/csharp/,

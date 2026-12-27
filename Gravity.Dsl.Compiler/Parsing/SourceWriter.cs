@@ -13,7 +13,7 @@ namespace Gravity.Dsl.Compiler.Parsing;
 /// (d) no trailing whitespace; (e) LF only; (f) trailing newline; (g) comments dropped;
 /// (h) annotation arguments emitted in StringComparer.Ordinal order of key.
 /// </summary>
-public static class SourceWriter
+public static partial class SourceWriter
 {
     private const string Indent = "    ";
     private const char LF = '\n';
@@ -50,30 +50,31 @@ public static class SourceWriter
         return sb.ToString();
     }
 
-    private static void WriteTopLevel(StringBuilder sb, TopLevelDecl decl)
+    private static void WriteTopLevel(StringBuilder sb, TopLevelDecl decl, SinceMarks? since = null)
     {
         switch (decl)
         {
             case EntityDecl entity:
-                WriteEntity(sb, entity);
+                WriteEntity(sb, entity, since);
                 break;
             case ValueTypeDecl vt:
-                WriteValueType(sb, vt);
+                WriteValueType(sb, vt, since);
                 break;
             case EnumDecl en:
-                WriteEnum(sb, en);
+                WriteEnum(sb, en, since);
                 break;
         }
     }
 
-    private static void WriteValueType(StringBuilder sb, ValueTypeDecl vt)
+    private static void WriteValueType(StringBuilder sb, ValueTypeDecl vt, SinceMarks? since)
     {
         WriteAnnotations(sb, vt.Annotations, indent: "");
         sb.Append("type ").Append(vt.Name);
-        if (vt.Version != 1)
+        if (vt.Version != 1 || since is not null)
         {
             sb.Append(" version ").Append(vt.Version.ToString(CultureInfo.InvariantCulture));
         }
+        WriteDeprecates(sb, vt.Deprecates);
         sb.Append(" {").Append(LF);
         foreach (var f in vt.Fields)
         {
@@ -81,38 +82,43 @@ public static class SourceWriter
             WriteField(sb, f);
             sb.Append(LF);
         }
+        WriteMigrate(sb, vt.Migrate, blankBefore: vt.Fields.Length > 0);
         sb.Append('}').Append(LF);
     }
 
-    private static void WriteEnum(StringBuilder sb, EnumDecl en)
+    private static void WriteEnum(StringBuilder sb, EnumDecl en, SinceMarks? since)
     {
         WriteAnnotations(sb, en.Annotations, indent: "");
         sb.Append("enum ").Append(en.Name);
-        if (en.Version != 1)
+        if (en.Version != 1 || since is not null)
         {
             sb.Append(" version ").Append(en.Version.ToString(CultureInfo.InvariantCulture));
         }
+        WriteSince(sb, since, en, string.Empty);
+        WriteDeprecates(sb, en.Deprecates);
         sb.Append(" {").Append(LF);
         for (int i = 0; i < en.Variants.Length; i++)
         {
-            sb.Append(Indent).Append(en.Variants[i]);
+            sb.Append(Indent);
+            WriteValue(sb, en, en.Variants[i], en.Fallbacks, since);
             if (i < en.Variants.Length - 1) sb.Append(',');
             sb.Append(LF);
         }
+        WriteMigrate(sb, en.Migrate, blankBefore: en.Variants.Length > 0);
         sb.Append('}').Append(LF);
     }
 
-    private static void WriteEntity(StringBuilder sb, EntityDecl entity)
+    private static void WriteEntity(StringBuilder sb, EntityDecl entity, SinceMarks? since)
     {
         WriteAnnotations(sb, entity.Annotations, indent: "");
         sb.Append("entity ").Append(entity.Name)
           .Append(" version ").Append(entity.Version.ToString(CultureInfo.InvariantCulture));
-        if (entity.Deprecates is { } dep)
+        if (entity.Minor != 0)
         {
-            sb.Append(" deprecates version ")
-              .Append(dep.Version.ToString(CultureInfo.InvariantCulture))
-              .Append(" until \"").Append(dep.UntilIso8601).Append('"');
+            sb.Append('.').Append(entity.Minor.ToString(CultureInfo.InvariantCulture));
         }
+        WriteSince(sb, since, entity, string.Empty);
+        WriteDeprecates(sb, entity.Deprecates);
         sb.Append(" {").Append(LF);
 
         bool needsBlank = false;
@@ -137,7 +143,7 @@ public static class SourceWriter
         if (entity.Lifecycle.States.Length > 0 || entity.Lifecycle.Transitions.Length > 0)
         {
             if (needsBlank) sb.Append(LF);
-            WriteLifecycle(sb, entity.Lifecycle);
+            WriteLifecycle(sb, entity, since);
             needsBlank = true;
         }
         if (entity.Events.Length > 0)
@@ -152,6 +158,7 @@ public static class SourceWriter
             WriteCommands(sb, entity.Commands);
             needsBlank = true;
         }
+        WriteMigrate(sb, entity.Migrate, blankBefore: needsBlank);
 
         sb.Append('}').Append(LF);
     }
@@ -170,6 +177,7 @@ public static class SourceWriter
         {
             WriteAnnotations(sb, r.Annotations, indent: Indent + Indent);
             sb.Append(Indent).Append(Indent).Append(r.Name).Append(": ").Append(r.TargetEntity);
+            WriteVersionSuffix(sb, r.TargetVersion);
             if (r.IsOptional) sb.Append('?');
             sb.Append(" cardinality ").Append(r.Cardinality == Cardinality.Many ? "many" : "one");
             if (r.Semantic is { } sem) sb.Append(" semantic ").Append(sem);
@@ -185,6 +193,7 @@ public static class SourceWriter
         {
             sb.Append(Indent).Append(Indent).Append(p.Name).Append(": ");
             WriteTypeRef(sb, p.Type);
+            WriteDefault(sb, p.Default);
             foreach (var a in p.Annotations)
             {
                 sb.Append(' ');
@@ -195,8 +204,9 @@ public static class SourceWriter
         sb.Append(Indent).Append('}').Append(LF);
     }
 
-    private static void WriteLifecycle(StringBuilder sb, LifecycleDecl lc)
+    private static void WriteLifecycle(StringBuilder sb, EntityDecl entity, SinceMarks? since)
     {
+        var lc = entity.Lifecycle;
         sb.Append(Indent).Append("lifecycle {").Append(LF);
         sb.Append(Indent).Append(Indent).Append("states {").Append(LF);
         if (lc.States.Length > 0)
@@ -204,7 +214,7 @@ public static class SourceWriter
             sb.Append(Indent).Append(Indent).Append(Indent);
             for (int i = 0; i < lc.States.Length; i++)
             {
-                sb.Append(lc.States[i]);
+                WriteValue(sb, entity, lc.States[i], lc.StateFallbacks, since);
                 if (i < lc.States.Length - 1) sb.Append(", ");
             }
             sb.Append(';').Append(LF);
@@ -255,11 +265,13 @@ public static class SourceWriter
                 var arg = c.Arguments[i];
                 sb.Append(arg.Name).Append(": ");
                 WriteTypeRef(sb, arg.Type);
+                WriteDefault(sb, arg.Default);
                 if (i < c.Arguments.Length - 1) sb.Append(", ");
             }
             sb.Append(')').Append(LF);
             sb.Append(Indent).Append(Indent).Append(Indent)
               .Append("returns ").Append(c.ReturnsType);
+            WriteVersionSuffix(sb, c.ReturnsVersion);
             if (c.SideEffectEvent is not null)
             {
                 sb.Append(LF).Append(Indent).Append(Indent).Append(Indent)
@@ -274,6 +286,7 @@ public static class SourceWriter
     {
         sb.Append(f.Name).Append(": ");
         WriteTypeRef(sb, f.Type);
+        WriteDefault(sb, f.Default);
         sb.Append(';');
     }
 
@@ -296,10 +309,7 @@ public static class SourceWriter
                 sb.Append(n.Name);
                 // FR-100 / T108: emit '@N' after the name and before the '?'/'[]'
                 // modifiers when the source had a version suffix.
-                if (n.Version is { } v)
-                {
-                    sb.Append('@').Append(v.ToString(CultureInfo.InvariantCulture));
-                }
+                WriteVersionSuffix(sb, n.Version);
                 WriteTypeSuffix(sb, n.IsOptional, n.IsArray);
                 break;
             case MapTypeRef m:

@@ -58,7 +58,7 @@ internal static class EntityOutlineRenderer
         foreach (var r in entity.Relations)
         {
             sb.Append("| ").Append(r.Name)
-              .Append(" | ").Append(r.TargetEntity)
+              .Append(" | ").Append(TypeRenderer.Pin(r.TargetEntity, r.TargetVersion))
               .Append(" | ").Append(r.Cardinality == Cardinality.Many ? "many" : "one")
               .Append(" | ").Append(r.IsOptional ? "optional" : "required")
               .Append(" | ").Append(string.IsNullOrEmpty(r.Semantic) ? "_" : r.Semantic)
@@ -177,7 +177,7 @@ internal static class EntityOutlineRenderer
                 }
                 sb.Append(Lf);
             }
-            sb.Append("returns: ").Append(cmd.ReturnsType).Append(Lf);
+            sb.Append("returns: ").Append(TypeRenderer.Pin(cmd.ReturnsType, cmd.ReturnsVersion)).Append(Lf);
             if (cmd.SideEffectEvent is not null)
             {
                 sb.Append("with side_effect: ").Append(cmd.SideEffectEvent).Append(Lf);

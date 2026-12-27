@@ -1,0 +1,69 @@
+// The accepted contract of every entity of this model. Written by gravc, reviewed like code.
+// `gravc lock accept` records a change, `gravc lock ship` freezes what a release carries.
+lock format 1;
+
+contract hr.Employee 1.0 unshipped {
+    entity hr.Employee version 1 {
+        identity id: UUID;
+
+        properties {
+            contact: hr.ContactInfo@1?;
+            contract_type: hr.ContractType@1;
+            email: String;
+            first_name: String;
+            hire_date: Date;
+            last_name: String;
+        }
+
+        lifecycle {
+            states {
+                Onboarding, Active, Terminated;
+            }
+            transitions {
+                Active -> Terminated on Terminated;
+                Onboarding -> Active on Activated;
+            }
+        }
+
+        events {
+            Activated {
+                activated_at: DateTime;
+            };
+            Terminated {
+                reason: String;
+                terminated_at: DateTime;
+            };
+        }
+
+        commands {
+            Onboard(contract_type: hr.ContractType@1, email: String, first_name: String, hire_date: Date, last_name: String)
+                returns hr.OnboardResult@1
+                with side_effect Activated;
+            Terminate(reason: String)
+                returns hr.TerminationResult@1
+                with side_effect Terminated;
+        }
+    }
+
+    type hr.ContactInfo version 1 {
+        email: String;
+        phone: String?;
+    }
+
+    enum hr.ContractType version 1 {
+        CDI,
+        CDD,
+        Freelance,
+        Intern
+    }
+
+    type hr.OnboardResult version 1 {
+        message: String?;
+        ok: Boolean;
+    }
+
+    type hr.TerminationResult version 1 {
+        message: String?;
+        ok: Boolean;
+    }
+}

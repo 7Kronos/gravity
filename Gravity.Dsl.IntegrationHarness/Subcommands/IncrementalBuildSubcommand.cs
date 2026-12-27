@@ -8,7 +8,9 @@ namespace Gravity.Dsl.IntegrationHarness.Subcommands;
 /// AC-9.15: two back-to-back <c>dotnet build</c> invocations against an
 /// unchanged consumer fixture. The first must execute <c>GravityDslGenTask</c>;
 /// the second must skip it via MSBuild's Inputs/Outputs short-circuit (FR-3014).
-/// A third build after a deterministic source-file touch must re-run the task.
+/// A third build after a deterministic source-file touch must re-run the task. A stamp newer
+/// than every source must not hide a lock that no longer covers them: another lock whatever its
+/// date, a deleted one or a removed source fails the build.
 /// </summary>
 public sealed class IncrementalBuildSubcommand : ISubcommand
 {
@@ -52,7 +54,7 @@ public sealed class IncrementalBuildSubcommand : ISubcommand
         var registryDir = Path.Combine(consumerDir, "registry");
         Directory.CreateDirectory(registryDir);
         var gravitySource = Path.Combine(registryDir, "Employee.gravity");
-        File.WriteAllText(gravitySource, Fixtures.MinimalEmployeeGravity);
+        Fixtures.WriteMinimalModel(registryDir);
 
         var nugetCacheDir = Path.Combine(scratchDir, ".nuget-cache");
         var csproj = ConsumerCsproj.Write(consumerDir, string.Empty, nugetCacheDir, packageVersion, localFeed);
@@ -117,7 +119,57 @@ public sealed class IncrementalBuildSubcommand : ISubcommand
                 "AC-9.15: third build (after touch) did not re-run GravityDslGenTask",
                 consumerDir);
 
+        // Sub-step 4: none of these leaves a newer timestamp, all must be noticed.
+        var lockFile = Path.Combine(registryDir, "gravity.lock");
+        var higherLock = Path.Combine(consumerDir, "gravity.lock");
+        var otherLock = Fixtures.MinimalEmployeeLock.Replace("name: String;", "name: Int;", StringComparison.Ordinal);
+        WriteOld(lockFile, otherLock);
+        if (Refuses("LOCK004", "a lock of an older date") is { } dated) return dated;
+        WriteOld(lockFile, Fixtures.MinimalEmployeeLock);
+        if (Builds("the lock back") is { } broken) return broken;
+        File.Delete(lockFile);
+        WriteOld(higherLock, otherLock);
+        if (Refuses("LOCK004", "an older lock higher up") is { } higher) return higher;
+        WriteOld(lockFile, Fixtures.MinimalEmployeeLock);
+        if (Refuses("LOCK001", "two locks") is { } two) return two;
+        File.Delete(higherLock);
+        if (Builds("one lock again") is { } single) return single;
+        File.Delete(lockFile);
+        if (Refuses("LOCK001", "deleted lock") is { } unlocked) return unlocked;
+        File.WriteAllText(lockFile, Fixtures.MinimalEmployeeLock);
+        File.Move(gravitySource, gravitySource + ".removed");
+        if (Refuses("LOCK007", "removed sources") is { } emptied) return emptied;
+        File.WriteAllText(Path.Combine(registryDir, "Other.gravity"), "namespace hr;\n");
+        if (Refuses("LOCK007", "removed entity") is { } gone) return gone;
+
         log.WriteToFile("[IncrementalBuild] PASS");
         return SubcommandResult.Pass();
+
+        void WriteOld(string path, string text)
+        {
+            File.WriteAllText(path, text);
+            File.SetLastWriteTimeUtc(path, stampMtime - TimeSpan.FromDays(1));
+        }
+
+        (int Exit, string Stdout) Build(string what)
+        {
+            var (exit, stdout, stderr) = ProcessRunner.RunDotnetCapture(
+                "build \"" + csproj + "\" -c Debug --nologo", consumerDir);
+            log.WriteToFile("build with " + what + " exit=" + exit + "\n" + stdout + "\n" + stderr);
+            return (exit, stdout);
+        }
+
+        SubcommandResult? Builds(string what) => Build(what).Exit == 0
+            ? null
+            : SubcommandResult.Fail(HarnessRuleIds.Harn008, "AC-9.15: build with " + what + " failed", consumerDir);
+
+        SubcommandResult? Refuses(string rule, string what)
+        {
+            var (exit, stdout) = Build(what);
+            return exit != 0 && stdout.Contains(rule, StringComparison.Ordinal)
+                ? null
+                : SubcommandResult.Fail(HarnessRuleIds.Harn008,
+                    "AC-9.15: build with " + what + " did not fail with " + rule, consumerDir);
+        }
     }
 }

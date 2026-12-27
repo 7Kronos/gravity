@@ -14,11 +14,12 @@ using Gravity.Dsl.Emitter.CSharp;
 namespace Gravity.Dsl.Cli;
 
 /// <summary>
-/// Library-callable orchestration of the parse → resolve → validate → emit pipeline.
+/// Library-callable orchestration of the parse → resolve → validate → lock → emit pipeline.
+/// Every entry point requires the lock file of the model (ADR 0001).
 /// Split out from <see cref="Program"/> so tests can invoke the gen workflow
 /// without process boundaries (AC-3 / T052).
 /// </summary>
-public static class CompilerPipeline
+public static partial class CompilerPipeline
 {
     /// <summary>Outcome of a <see cref="Check"/> or <see cref="Gen"/> invocation.</summary>
     public sealed record PipelineResult(
@@ -37,36 +38,31 @@ public static class CompilerPipeline
     /// built-in reference emitters. Threaded by <c>gravc --plugin</c> so the validator's
     /// <c>VAL006</c> annotation-namespace check sees the same claimed namespaces the gen
     /// step would (build-integration parity, LD-11).</param>
-    public static async Task<PipelineResult> Check(
+    public static Task<PipelineResult> Check(
         string inputRoot,
         DateOnly currentDate,
         IReadOnlyList<string>? emitterFilter = null,
         IReadOnlyList<string>? extraEmitterAssemblies = null)
+        => Check(inputRoot, currentDate, emitterFilter, extraEmitterAssemblies, lockFile: null);
+
+    /// <summary>
+    /// <see cref="Check(string, DateOnly, IReadOnlyList{string}?, IReadOnlyList{string}?)"/> with an explicit
+    /// lock file; <c>null</c> means <c>gravity.lock</c> in <paramref name="inputRoot"/>.
+    /// </summary>
+    public static async Task<PipelineResult> Check(
+        string inputRoot,
+        DateOnly currentDate,
+        IReadOnlyList<string>? emitterFilter,
+        IReadOnlyList<string>? extraEmitterAssemblies,
+        string? lockFile)
     {
         if (inputRoot is null) throw new ArgumentNullException(nameof(inputRoot));
 
         var diags = ImmutableArray.CreateBuilder<Diagnostic>();
-        var (files, parseDiags) = ParseAll(inputRoot);
-        diags.AddRange(parseDiags);
-        if (HasFatalError(parseDiags))
-        {
-            return new PipelineResult(false, diags.ToImmutable());
-        }
-
-        var resolved = Resolver.Resolve(files, inputRoot);
-        diags.AddRange(resolved.Diagnostics);
-        if (resolved.Model is null)
-        {
-            return new PipelineResult(false, diags.ToImmutable());
-        }
-
         // The registry is built up-front so the claimed annotation namespaces are
         // available to the validator regardless of whether the user emitted code.
-        var registry = BuildRegistry(extraEmitterAssemblies);
-        diags.AddRange(registry.Diagnostics);
-
-        var validatorDiags = Validator.Validate(resolved.Model, registry.ClaimedAnnotationNamespaces(), currentDate);
-        diags.AddRange(validatorDiags);
+        Compile(ParseAll(inputRoot), LockLocation.ForDirectory(inputRoot, lockFile), currentDate,
+            () => BuildRegistry(extraEmitterAssemblies), wholeModel: null, diags);
 
         await Task.CompletedTask.ConfigureAwait(false);
         return new PipelineResult(!HasFatalError(diags), diags.ToImmutable());
@@ -82,53 +78,30 @@ public static class CompilerPipeline
     /// assemblies. Each is loaded into the host's <see cref="System.Runtime.Loader.AssemblyLoadContext"/>
     /// and any public concrete <see cref="IEmitter"/> implementations are registered alongside the
     /// built-in reference set (FR-224). Threaded by <c>gravc --plugin</c>.</param>
-    public static async Task<PipelineResult> Gen(
+    public static Task<PipelineResult> Gen(
         string inputRoot,
         string outputRoot,
         DateOnly currentDate,
         IReadOnlyList<string>? emitterFilter = null,
         IReadOnlyList<string>? extraEmitterAssemblies = null)
+        => Gen(inputRoot, outputRoot, currentDate, emitterFilter, extraEmitterAssemblies, lockFile: null);
+
+    /// <summary>
+    /// <see cref="Gen(string, string, DateOnly, IReadOnlyList{string}?, IReadOnlyList{string}?)"/> with an
+    /// explicit lock file; <c>null</c> means <c>gravity.lock</c> in <paramref name="inputRoot"/>.
+    /// </summary>
+    public static Task<PipelineResult> Gen(
+        string inputRoot,
+        string outputRoot,
+        DateOnly currentDate,
+        IReadOnlyList<string>? emitterFilter,
+        IReadOnlyList<string>? extraEmitterAssemblies,
+        string? lockFile)
     {
         if (inputRoot is null) throw new ArgumentNullException(nameof(inputRoot));
         if (outputRoot is null) throw new ArgumentNullException(nameof(outputRoot));
-
-        var diags = ImmutableArray.CreateBuilder<Diagnostic>();
-        var (files, parseDiags) = ParseAll(inputRoot);
-        diags.AddRange(parseDiags);
-        if (HasFatalError(parseDiags))
-        {
-            return new PipelineResult(false, diags.ToImmutable());
-        }
-
-        var resolved = Resolver.Resolve(files, inputRoot);
-        diags.AddRange(resolved.Diagnostics);
-        if (resolved.Model is null)
-        {
-            return new PipelineResult(false, diags.ToImmutable());
-        }
-
-        var registry = BuildRegistry(extraEmitterAssemblies);
-        diags.AddRange(registry.Diagnostics);
-
-        var validatorDiags = Validator.Validate(resolved.Model, registry.ClaimedAnnotationNamespaces(), currentDate);
-        diags.AddRange(validatorDiags);
-        if (HasFatalError(validatorDiags))
-        {
-            return new PipelineResult(false, diags.ToImmutable());
-        }
-
-        var configPath = ConfigLoader.FindInDirectory(inputRoot);
-        var configs = LoadConfigs(configPath, registry, diags);
-        if (HasFatalError(diags))
-        {
-            return new PipelineResult(false, diags.ToImmutable());
-        }
-
-        var filtered = ApplyEmitterFilter(configs, emitterFilter);
-        var run = await EmitterHost.Run(resolved.Model, filtered, registry, outputRoot).ConfigureAwait(false);
-        diags.AddRange(run.Diagnostics);
-
-        return new PipelineResult(!HasFatalError(diags), diags.ToImmutable());
+        return Emit(ParseAll(inputRoot), LockLocation.ForDirectory(inputRoot, lockFile), outputRoot, currentDate,
+            ConfigLoader.FindInDirectory(inputRoot), emitterFilter, extraEmitterAssemblies, wholeModel: null);
     }
 
     /// <summary>
@@ -148,46 +121,72 @@ public static class CompilerPipeline
     /// assemblies (e.g. <c>Gravity.Dsl.Emitter.Sample.Outline.dll</c>). Each assembly is loaded
     /// and any public concrete <see cref="IEmitter"/> implementations are registered alongside
     /// the built-in C# reference emitter (FR-224). Inherits the LD-13 stability contract.</param>
-    public static async Task<PipelineResult> Gen(
+    public static Task<PipelineResult> Gen(
         IList<string> inputs,
         string outputRoot,
         DateOnly currentDate,
         string? configFile = null,
         IReadOnlyList<string>? emitterFilter = null,
         IReadOnlyList<string>? extraEmitterAssemblies = null)
+        => Gen(inputs, outputRoot, currentDate, configFile, emitterFilter, extraEmitterAssemblies,
+            lockFile: null, modelInputs: null);
+
+    /// <summary>
+    /// <see cref="Gen(IList{string}, string, DateOnly, string?, IReadOnlyList{string}?, IReadOnlyList{string}?)"/>
+    /// with an explicit lock file, for a caller that compiles one model in several groups.
+    /// </summary>
+    /// <param name="inputs">The sources of this group.</param>
+    /// <param name="outputRoot">Output directory; created if missing.</param>
+    /// <param name="currentDate">Date the deprecation windows are evaluated against.</param>
+    /// <param name="configFile">Optional explicit path to a <c>.gravity.yaml</c> file.</param>
+    /// <param name="emitterFilter">Optional emitter whitelist.</param>
+    /// <param name="extraEmitterAssemblies">Optional paths to additional emitter assemblies.</param>
+    /// <param name="lockFile">The lock file; <c>null</c> means <c>gravity.lock</c> in the common
+    /// directory of the sources. See <see cref="LockLocation.Find"/>.</param>
+    /// <param name="modelInputs">Every source of the model when <paramref name="inputs"/> is only a
+    /// part of it, so an entity compiled in another group is not taken for a removed one.</param>
+    public static Task<PipelineResult> Gen(
+        IList<string> inputs,
+        string outputRoot,
+        DateOnly currentDate,
+        string? configFile,
+        IReadOnlyList<string>? emitterFilter,
+        IReadOnlyList<string>? extraEmitterAssemblies,
+        string? lockFile,
+        IReadOnlyList<string>? modelInputs)
     {
         if (inputs is null) throw new ArgumentNullException(nameof(inputs));
         if (outputRoot is null) throw new ArgumentNullException(nameof(outputRoot));
 
-        var diags = ImmutableArray.CreateBuilder<Diagnostic>();
-        var (files, parseDiags) = ParseFiles(inputs);
-        diags.AddRange(parseDiags);
-        if (HasFatalError(parseDiags))
-        {
-            return new PipelineResult(false, diags.ToImmutable());
-        }
-
         // Resolver requires a root for FQN computation. Use the longest common ancestor
         // of the input set so namespace mapping stays stable across CLI / MSBuild paths.
         var resolverRoot = ComputeResolverRoot(inputs);
-        var resolved = Resolver.Resolve(files, resolverRoot);
-        diags.AddRange(resolved.Diagnostics);
-        if (resolved.Model is null)
+        var modelRoot = modelInputs is null ? resolverRoot : ComputeResolverRoot(modelInputs.ToArray());
+        return Emit(ParseFiles(inputs), new LockLocation(modelRoot, lockFile), outputRoot, currentDate,
+            ResolveConfigPath(configFile, resolverRoot), emitterFilter, extraEmitterAssemblies,
+            modelInputs is null ? null : ParseFiles(modelInputs.ToArray()), resolverRoot);
+    }
+
+    private static async Task<PipelineResult> Emit(
+        (List<SourceFile> Files, List<Diagnostic> Diags) parsed,
+        LockLocation location,
+        string outputRoot,
+        DateOnly currentDate,
+        string? configPath,
+        IReadOnlyList<string>? emitterFilter,
+        IReadOnlyList<string>? extraEmitterAssemblies,
+        (List<SourceFile> Files, List<Diagnostic> Diags)? wholeModel,
+        string? resolverRoot = null)
+    {
+        var diags = ImmutableArray.CreateBuilder<Diagnostic>();
+        EmitterRegistry? registry = null;
+        var model = Compile(parsed, location, currentDate,
+            () => registry = BuildRegistry(extraEmitterAssemblies), wholeModel, diags, resolverRoot);
+        if (model is null || registry is null || HasFatalError(diags))
         {
             return new PipelineResult(false, diags.ToImmutable());
         }
 
-        var registry = BuildRegistry(extraEmitterAssemblies);
-        diags.AddRange(registry.Diagnostics);
-
-        var validatorDiags = Validator.Validate(resolved.Model, registry.ClaimedAnnotationNamespaces(), currentDate);
-        diags.AddRange(validatorDiags);
-        if (HasFatalError(validatorDiags))
-        {
-            return new PipelineResult(false, diags.ToImmutable());
-        }
-
-        var configPath = ResolveConfigPath(configFile, resolverRoot);
         var configs = LoadConfigs(configPath, registry, diags);
         if (HasFatalError(diags))
         {
@@ -195,10 +194,35 @@ public static class CompilerPipeline
         }
 
         var filtered = ApplyEmitterFilter(configs, emitterFilter);
-        var run = await EmitterHost.Run(resolved.Model, filtered, registry, outputRoot).ConfigureAwait(false);
+        var run = await EmitterHost.Run(model, filtered, registry, outputRoot).ConfigureAwait(false);
         diags.AddRange(run.Diagnostics);
-
         return new PipelineResult(!HasFatalError(diags), diags.ToImmutable());
+    }
+
+    /// <summary>
+    /// Parse result to a model an emitter may read, or <c>null</c>. The one path behind check
+    /// and gen, from the CLI and from MSBuild.
+    /// </summary>
+    private static ResolvedModel? Compile(
+        (List<SourceFile> Files, List<Diagnostic> Diags) parsed,
+        LockLocation location,
+        DateOnly currentDate,
+        Func<EmitterRegistry> buildRegistry,
+        (List<SourceFile> Files, List<Diagnostic> Diags)? wholeModel,
+        ImmutableArray<Diagnostic>.Builder diags,
+        string? resolverRoot = null)
+    {
+        diags.AddRange(parsed.Diags);
+        if (HasFatalError(parsed.Diags)) return null;
+
+        var resolved = Resolver.Resolve(parsed.Files, resolverRoot ?? location.ModelRoot);
+        diags.AddRange(resolved.Diagnostics);
+        if (resolved.Model is null) return null;
+
+        var registry = buildRegistry();
+        diags.AddRange(registry.Diagnostics);
+        diags.AddRange(Validator.Validate(resolved.Model, registry.ClaimedAnnotationNamespaces(), currentDate));
+        return ApplyLock(resolved.Model, location, wholeModel, diags);
     }
 
     private static (List<SourceFile> Files, List<Diagnostic> Diags) ParseFiles(IList<string> inputs)
@@ -230,7 +254,7 @@ public static class CompilerPipeline
         return (files, diags);
     }
 
-    private static string ComputeResolverRoot(IList<string> inputs)
+    internal static string ComputeResolverRoot(IList<string> inputs)
     {
         if (inputs.Count == 0) return Directory.GetCurrentDirectory();
         if (inputs.Count == 1) return Path.GetDirectoryName(Path.GetFullPath(inputs[0])) ?? Directory.GetCurrentDirectory();
@@ -346,7 +370,7 @@ public static class CompilerPipeline
         return result;
     }
 
-    private static (List<SourceFile> Files, List<Diagnostic> Diags) ParseAll(string inputRoot)
+    internal static (List<SourceFile> Files, List<Diagnostic> Diags) ParseAll(string inputRoot)
     {
         var diags = new List<Diagnostic>();
         var files = new List<SourceFile>();

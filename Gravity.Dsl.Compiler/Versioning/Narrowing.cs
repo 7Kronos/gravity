@@ -77,7 +77,7 @@ internal static class Narrowing
             || (prev is NamedTypeRef && next is PrimitiveTypeRef);
     }
 
-    private static bool Opt(TypeRef t) => t switch
+    internal static bool Opt(TypeRef t) => t switch
     {
         PrimitiveTypeRef p => p.IsOptional,
         NamedTypeRef n => n.IsOptional,
@@ -85,7 +85,7 @@ internal static class Narrowing
         _ => false
     };
 
-    private static bool Arr(TypeRef t) => t switch
+    internal static bool Arr(TypeRef t) => t switch
     {
         PrimitiveTypeRef p => p.IsArray,
         NamedTypeRef n => n.IsArray,

@@ -7,9 +7,10 @@ re-serializing yields the identical bytes.
 - **`timesheet.gravity`** — a complete entity exercising every section: identity,
   relations (incl. `semantic` and optional), properties, lifecycle, events
   (incl. an empty-payload `Resubmitted {};`), and commands.
-- **`versioned.gravity`** — version-qualified type references (`Money@2`, `@2?`,
-  `@2[]`, `@2?[]`) and an additive `version 2` entity with a `deprecates ... until`
-  clause.
+- **`versioned.gravity`** — two majors of a value type and of an entity, pinned
+  references (`Money@2`, `@2?`, `@2?[]`, on a relation and on `returns`), a field
+  default, an enum value with its fallback, and `migrate` blocks using each kind
+  of step.
 - **`annotated.gravity`** — namespaced annotations in every legal position:
   leading on a top-level entity, leading on a relation, trailing on properties
   (with multiple, ordinal-sorted arguments).

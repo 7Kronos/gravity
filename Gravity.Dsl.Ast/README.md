@@ -15,13 +15,33 @@ The package exposes a single constant:
 ```csharp
 public static class AstVersion
 {
-    public const string Value = "1.2.0";
+    public const string Value = "1.3.0";
 }
 ```
 
 `AstVersion` is **independent of the DSL grammar version**. The grammar can grow
 additively without changing the AST version; only a breaking change to a public
 record on this package bumps the major.
+
+### 1.3.0 (ADR 0001)
+
+Additions only, all `init` properties: no constructor changed, so an emitter built
+against an earlier 1.x still loads, and a model with a single version of everything
+reads as it did.
+
+| Record | Added |
+| --- | --- |
+| `EntityDecl` | `Minor`, `Migrate` |
+| `ValueTypeDecl`, `EnumDecl` | `Deprecates`, `Migrate` |
+| `EnumDecl`, `LifecycleDecl` | `Fallbacks`, `StateFallbacks` |
+| `FieldDecl`, `PropertyDecl` | `Default` |
+| `RelationDecl`, `CommandDecl` | `TargetVersion`, `ReturnsVersion` |
+
+New records: `LiteralValue` and its cases, `MigrateBlock` and its steps.
+`DeprecatesClause.UntilIso8601` becomes `string?`: `null` when no date was written.
+`EntityDecl.Version` remains the major. An emitter that ignores the additions is
+correct as long as the model has one version of everything; with several, it must at
+least write each to a place of its own.
 
 ### 1.2.0 (ADR 0002)
 

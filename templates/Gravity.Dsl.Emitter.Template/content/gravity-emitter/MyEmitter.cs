@@ -51,8 +51,9 @@ public sealed class MyEmitter : IEmitter
             switch (kv.Value)
             {
                 case EntityDecl entity:
+                    // Majors of one entity coexist in a model, so the version is part of the name.
                     sink.WriteFile(
-                        output + "/" + entity.Name + ".txt",
+                        output + "/" + entity.Name + ".v" + kv.Key.Version.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".txt",
                         entity.Name + " v" + kv.Key.Version.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\n");
                     break;
                 case ValueTypeDecl _:

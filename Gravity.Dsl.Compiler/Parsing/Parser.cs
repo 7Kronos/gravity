@@ -18,7 +18,7 @@ namespace Gravity.Dsl.Compiler.Parsing;
 /// scaffolding for this grammar size and gives precise control over diagnostics.
 /// Pidgin remains a project dependency so future grammar work can use it.
 /// </remarks>
-public static class Parser
+public static partial class Parser
 {
     public static ParseResult Parse(string path, string source)
     {
@@ -140,19 +140,11 @@ public static class Parser
         try
         {
         var entityTok = s.Expect(TokenKind.Entity);
-        var nameTok = s.Expect(TokenKind.Identifier);
+        var nameTok = s.ExpectName();
         s.Expect(TokenKind.Version);
-        int version = ParseInt(s);
-        DeprecatesClause? deprecates = null;
-        if (s.Peek().Kind == TokenKind.Deprecates)
-        {
-            var depTok = s.Consume();
-            s.Expect(TokenKind.Version);
-            int depVersion = ParseInt(s);
-            s.Expect(TokenKind.Until);
-            var dateTok = s.Expect(TokenKind.StringLiteral);
-            deprecates = new DeprecatesClause(depVersion, dateTok.Lexeme, depTok.Span);
-        }
+        var (version, minor) = ParseVersion(s);
+        s.ReadSince(nameTok.Lexeme, version, string.Empty);
+        var deprecates = ParseDeprecates(s);
         s.Expect(TokenKind.LBrace);
 
         IdentityDecl? identity = null;
@@ -161,6 +153,7 @@ public static class Parser
         LifecycleDecl? lifecycle = null;
         ImmutableArray<EventDecl>? events = null;
         ImmutableArray<CommandDecl>? commands = null;
+        MigrateBlock? migrate = null;
 
         while (s.Peek().Kind != TokenKind.RBrace)
         {
@@ -193,7 +186,7 @@ public static class Parser
                     {
                         throw s.ErrorHere("PARSE002", "duplicate 'lifecycle' section in entity '" + nameTok.Lexeme + "'");
                     }
-                    lifecycle = ParseLifecycle(s);
+                    lifecycle = ParseLifecycle(s, nameTok.Lexeme, version);
                     break;
                 case TokenKind.Events:
                     if (events is not null)
@@ -208,6 +201,9 @@ public static class Parser
                         throw s.ErrorHere("PARSE002", "duplicate 'commands' section in entity '" + nameTok.Lexeme + "'");
                     }
                     commands = ParseCommands(s);
+                    break;
+                case TokenKind.Identifier when s.AtMigrate():
+                    migrate = ParseMigrate(s, migrate, nameTok.Lexeme);
                     break;
                 default:
                     throw s.ErrorHere("PARSE003",
@@ -239,7 +235,11 @@ public static class Parser
             events ?? ImmutableArray<EventDecl>.Empty,
             commands ?? ImmutableArray<CommandDecl>.Empty,
             annotations,
-            entityTok.Span);
+            entityTok.Span)
+        {
+            Minor = minor,
+            Migrate = migrate,
+        };
         }
         finally
         {
@@ -253,21 +253,33 @@ public static class Parser
         try
         {
         var typeTok = s.Expect(TokenKind.Type);
-        var nameTok = s.Expect(TokenKind.Identifier);
+        string name = s.ExpectName().Lexeme;
         int version = 1;
         if (s.Peek().Kind == TokenKind.Version)
         {
             s.Consume();
-            version = ParseInt(s);
+            version = ParseMajor(s, "value types");
         }
+        s.ReadSince(name, version, string.Empty);
+        var deprecates = ParseDeprecates(s);
         s.Expect(TokenKind.LBrace);
         var fields = ImmutableArray.CreateBuilder<FieldDecl>();
+        MigrateBlock? migrate = null;
         while (s.Peek().Kind != TokenKind.RBrace)
         {
+            if (s.AtMigrate())
+            {
+                migrate = ParseMigrate(s, migrate, name);
+                continue;
+            }
             fields.Add(ParseField(s));
         }
         s.Expect(TokenKind.RBrace);
-        return new ValueTypeDecl(nameTok.Lexeme, version, fields.ToImmutable(), annotations, typeTok.Span);
+        return new ValueTypeDecl(name, version, fields.ToImmutable(), annotations, typeTok.Span)
+        {
+            Deprecates = deprecates,
+            Migrate = migrate,
+        };
         }
         finally
         {
@@ -281,31 +293,29 @@ public static class Parser
         try
         {
         var enumTok = s.Expect(TokenKind.Enum);
-        var nameTok = s.Expect(TokenKind.Identifier);
+        string name = s.ExpectName().Lexeme;
         int version = 1;
         if (s.Peek().Kind == TokenKind.Version)
         {
             s.Consume();
-            version = ParseInt(s);
+            version = ParseMajor(s, "enums");
         }
+        s.ReadSince(name, version, string.Empty);
+        var deprecates = ParseDeprecates(s);
         s.Expect(TokenKind.LBrace);
-        var variants = ImmutableArray.CreateBuilder<string>();
-        if (s.Peek().Kind != TokenKind.RBrace)
+        var (variants, fallbacks) = ParseValues(s, name, version);
+        MigrateBlock? migrate = null;
+        while (s.AtMigrate())
         {
-            variants.Add(s.Expect(TokenKind.Identifier).Lexeme);
-            while (s.Peek().Kind == TokenKind.Comma)
-            {
-                s.Consume();
-                if (s.Peek().Kind == TokenKind.RBrace)
-                {
-                    // trailing comma
-                    break;
-                }
-                variants.Add(s.Expect(TokenKind.Identifier).Lexeme);
-            }
+            migrate = ParseMigrate(s, migrate, name);
         }
         s.Expect(TokenKind.RBrace);
-        return new EnumDecl(nameTok.Lexeme, version, variants.ToImmutable(), annotations, enumTok.Span);
+        return new EnumDecl(name, version, variants, annotations, enumTok.Span)
+        {
+            Fallbacks = fallbacks,
+            Deprecates = deprecates,
+            Migrate = migrate,
+        };
         }
         finally
         {
@@ -344,9 +354,8 @@ public static class Parser
             var leading = ParseAnnotations(s);
             var nameTok = s.Expect(TokenKind.Identifier);
             s.Expect(TokenKind.Colon);
-            var targetTok = s.Expect(TokenKind.Identifier);
-            // FR-100 / T106: version suffix is not permitted on relation targets.
-            RefuseVersionSuffix(s, "version suffix is not permitted on relation targets");
+            var targetTok = s.ExpectName();
+            int? targetVersion = ParseVersionSuffix(s);
             bool optional = false;
             if (s.Peek().Kind == TokenKind.Question)
             {
@@ -386,7 +395,10 @@ public static class Parser
                 cardinality,
                 semantic,
                 leading,
-                nameTok.Span));
+                nameTok.Span)
+            {
+                TargetVersion = targetVersion,
+            });
         }
         s.Expect(TokenKind.RBrace);
         return b.ToImmutable();
@@ -410,9 +422,10 @@ public static class Parser
             var nameTok = s.Expect(TokenKind.Identifier);
             s.Expect(TokenKind.Colon);
             var type = ParseTypeRef(s);
+            var defaultValue = ParseDefault(s);
             var trailing = ParseAnnotations(s);
             s.Expect(TokenKind.Semicolon);
-            b.Add(new PropertyDecl(nameTok.Lexeme, type, trailing, nameTok.Span));
+            b.Add(new PropertyDecl(nameTok.Lexeme, type, trailing, nameTok.Span) { Default = defaultValue });
         }
         s.Expect(TokenKind.RBrace);
         return b.ToImmutable();
@@ -423,7 +436,7 @@ public static class Parser
         }
     }
 
-    private static LifecycleDecl ParseLifecycle(ParserState s)
+    private static LifecycleDecl ParseLifecycle(ParserState s, string entityName, int entityVersion)
     {
         s.EnterDepth();
         try
@@ -432,6 +445,7 @@ public static class Parser
         s.Expect(TokenKind.LBrace);
 
         ImmutableArray<string>? states = null;
+        var stateFallbacks = EmptyFallbacks;
         ImmutableArray<TransitionDecl>? transitions = null;
 
         while (s.Peek().Kind != TokenKind.RBrace)
@@ -441,28 +455,14 @@ public static class Parser
             {
                 s.Consume();
                 s.Expect(TokenKind.LBrace);
-                var sb = ImmutableArray.CreateBuilder<string>();
-                if (s.Peek().Kind != TokenKind.Semicolon && s.Peek().Kind != TokenKind.RBrace)
-                {
-                    sb.Add(s.Expect(TokenKind.Identifier).Lexeme);
-                    while (s.Peek().Kind == TokenKind.Comma)
-                    {
-                        s.Consume();
-                        if (s.Peek().Kind == TokenKind.Semicolon || s.Peek().Kind == TokenKind.RBrace)
-                        {
-                            // trailing comma
-                            break;
-                        }
-                        sb.Add(s.Expect(TokenKind.Identifier).Lexeme);
-                    }
-                }
+                (var parsedStates, stateFallbacks) = ParseValues(s, entityName, entityVersion);
                 // states block may be terminated by ';' (per spec) or directly by '}'.
                 if (s.Peek().Kind == TokenKind.Semicolon)
                 {
                     s.Consume();
                 }
                 s.Expect(TokenKind.RBrace);
-                states = sb.ToImmutable();
+                states = parsedStates;
             }
             else if (tok.Kind == TokenKind.Transitions)
             {
@@ -492,7 +492,10 @@ public static class Parser
         return new LifecycleDecl(
             states ?? ImmutableArray<string>.Empty,
             transitions ?? ImmutableArray<TransitionDecl>.Empty,
-            lcTok.Span);
+            lcTok.Span)
+        {
+            StateFallbacks = stateFallbacks,
+        };
         }
         finally
         {
@@ -554,10 +557,8 @@ public static class Parser
             }
             s.Expect(TokenKind.RParen);
             s.Expect(TokenKind.Returns);
-            var returnsTok = s.Expect(TokenKind.Identifier);
-            // FR-100 / T106a: version suffix is not permitted on command return types
-            // (CommandDecl.ReturnsType is a bare string in the v1 AST).
-            RefuseVersionSuffix(s, "version suffix is not permitted on command return types");
+            var returnsTok = s.ExpectName();
+            int? returnsVersion = ParseVersionSuffix(s);
             string? sideEffect = null;
             if (s.Peek().Kind == TokenKind.With)
             {
@@ -572,7 +573,10 @@ public static class Parser
                 returnsTok.Lexeme,
                 sideEffect,
                 ImmutableArray<AnnotationDecl>.Empty,
-                nameTok.Span));
+                nameTok.Span)
+            {
+                ReturnsVersion = returnsVersion,
+            });
         }
         s.Expect(TokenKind.RBrace);
         return b.ToImmutable();
@@ -588,8 +592,9 @@ public static class Parser
         var nameTok = s.Expect(TokenKind.Identifier);
         s.Expect(TokenKind.Colon);
         var type = ParseTypeRef(s);
+        var defaultValue = ParseDefault(s);
         s.Expect(TokenKind.Semicolon);
-        return new FieldDecl(nameTok.Lexeme, type, nameTok.Span);
+        return new FieldDecl(nameTok.Lexeme, type, nameTok.Span) { Default = defaultValue };
     }
 
     private static FieldDecl ParseFieldNoSemicolon(ParserState s)
@@ -597,7 +602,8 @@ public static class Parser
         var nameTok = s.Expect(TokenKind.Identifier);
         s.Expect(TokenKind.Colon);
         var type = ParseTypeRef(s);
-        return new FieldDecl(nameTok.Lexeme, type, nameTok.Span);
+        var defaultValue = ParseDefault(s);
+        return new FieldDecl(nameTok.Lexeme, type, nameTok.Span) { Default = defaultValue };
     }
 
     private static TypeRef ParseTypeRef(ParserState s)
@@ -619,7 +625,7 @@ public static class Parser
 
     private static TypeRef ParseTypeRefCore(ParserState s)
     {
-        var nameTok = s.Expect(TokenKind.Identifier);
+        var nameTok = s.ExpectName();
 
         // Map<Key, Value> — `Map` is a contextual type keyword, recognised only when
         // it is immediately followed by '<'. A user-declared type literally named
@@ -648,16 +654,7 @@ public static class Parser
         // anything else (IntegerLiteral, punctuation, EOF) is treated as a version
         // suffix attempt so malformed cases like `Money@`, `Money@ 2`, `Money@01`
         // still surface PARSE020.
-        int? version = null;
-        if (s.Peek().Kind == TokenKind.At && s.PeekAt(1).Kind != TokenKind.Identifier)
-        {
-            var atTok = s.Consume();
-            if (!TryReadVersionSuffix(s, atTok, out version, out var diag))
-            {
-                s.Diagnostics.Add(diag!);
-                version = null;
-            }
-        }
+        int? version = s.PeekAt(1).Kind != TokenKind.Identifier ? ParseVersionSuffix(s) : null;
 
         ParseTypeMods(s, out bool isOptional, out bool isArray);
 
@@ -791,32 +788,16 @@ public static class Parser
     }
 
     /// <summary>
-    /// Refuses an <c>@N</c> suffix at a parse position that is not permitted by
-    /// FR-100 (relation target, command <c>returns</c>). When the next token is
-    /// <c>@</c>, emits PARSE020 with <paramref name="contextMessage"/> and
-    /// consumes the malformed suffix so the rest of the production still parses.
+    /// Reads an optional <c>@N</c> version suffix. A malformed one emits PARSE020 and is
+    /// treated as absent so a single bad suffix does not cascade.
     /// </summary>
-    private static void RefuseVersionSuffix(ParserState s, string contextMessage)
+    private static int? ParseVersionSuffix(ParserState s)
     {
-        if (s.Peek().Kind != TokenKind.At)
-        {
-            return;
-        }
+        if (s.Peek().Kind != TokenKind.At) return null;
         var atTok = s.Consume();
-        s.Diagnostics.Add(new Diagnostic(
-            DiagnosticSeverity.Error,
-            RuleIds.Parse020,
-            contextMessage,
-            atTok.Span));
-        // Drain a directly-following integer literal so the suffix does not
-        // pollute downstream parsing. Column-adjacency is the same check used
-        // by TryReadVersionSuffix.
-        var peek = s.Peek();
-        if (peek.Kind == TokenKind.IntegerLiteral
-            && peek.Span.Column == atTok.Span.Column + 1)
-        {
-            s.Consume();
-        }
+        if (TryReadVersionSuffix(s, atTok, out var version, out var diag)) return version;
+        s.Diagnostics.Add(diag!);
+        return null;
     }
 
     private static ImmutableArray<AnnotationDecl> ParseAnnotations(ParserState s)
@@ -928,27 +909,7 @@ public static class Parser
         }
     }
 
-    private static int ParseInt(ParserState s)
-    {
-        var tok = s.Expect(TokenKind.IntegerLiteral);
-        // FR-101 (and Phase 4 safety): an int.Parse on a multi-digit literal
-        // that exceeds Int32.MaxValue throws OverflowException, which would
-        // crash the compiler from user input. Emit PARSE020 and recover by
-        // pinning the value to 1 so downstream production still parses and
-        // a single bad number does not cascade into a parse cascade.
-        if (!int.TryParse(tok.Lexeme, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n <= 0)
-        {
-            s.Diagnostics.Add(new Diagnostic(
-                DiagnosticSeverity.Error,
-                RuleIds.Parse020,
-                "version number must be a positive integer in 1..2147483647 range",
-                tok.Span));
-            return 1;
-        }
-        return n;
-    }
-
-    private sealed class ParserState
+    private sealed partial class ParserState
     {
         private readonly ImmutableArray<Token> _tokens;
         private int _pos;
