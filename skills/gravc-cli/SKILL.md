@@ -161,7 +161,8 @@ had one forgets what shipped.
 **In MSBuild**, `Gravity.Dsl.MsBuild` compares the same way. It takes the
 `gravity.lock` between the common directory of the sources and the project directory,
 or `$(GravityDslLockFile)`. Without one, it expects it in the project directory. Two on
-the way are an error.
+the way are an error. When you also run `gravc --input design`, create the lock in
+`design`: both find it there.
 
 **Exit status:** `0` on success; non-zero when validation fails or arguments are
 invalid. Diagnostics are written to stderr (errors) / stdout (warnings), each as
