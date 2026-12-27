@@ -132,15 +132,15 @@ public EmitResult Emit(ResolvedModel model, EmitterConfig config, IEmitterOutput
         switch (decl)
         {
             case EntityDecl entity:
-                sink.WriteFile(Combine(dir, entity.Name + ".md"),
+                sink.WriteFile(Combine(dir, FileName(model, kv.Key, entity.Name)),
                     EntityOutlineRenderer.Render(entity, kv.Key.Version));
                 break;
             case ValueTypeDecl vt:
-                sink.WriteFile(Combine(dir, vt.Name + ".md"),
+                sink.WriteFile(Combine(dir, FileName(model, kv.Key, vt.Name)),
                     ValueTypeOutlineRenderer.Render(vt, kv.Key.Version));
                 break;
             case EnumDecl en:
-                sink.WriteFile(Combine(dir, en.Name + ".md"),
+                sink.WriteFile(Combine(dir, FileName(model, kv.Key, en.Name)),
                     EnumOutlineRenderer.Render(en, kv.Key.Version));
                 break;
         }
@@ -223,11 +223,12 @@ through the host's diagnostics array and surfaces to the CLI.
 | `1.0.0` | Phases 0–3 | Initial public AST. `EntityDecl`, `ValueTypeDecl`, `EnumDecl`, all field / event / command / annotation records. |
 | `1.1.0` | Phase 8 | `NamedTypeRef` gains optional `int? Version` (appended as the last positional parameter with default `null`). Source built against 1.0.0 continues to compile and run unchanged. See `Gravity.Dsl.Ast/Types/NamedTypeRef.cs` and `Gravity.Dsl.Ast/README.md` §1.1.0. |
 | `1.2.0` | ADR 0002 | `CommandDecl.SideEffectEvent` becomes `string?`, `null` when the command declares no side effect. A compiled emitter still loads; one that reads the property must handle `null`. See `Gravity.Dsl.Ast/README.md` §1.2.0. |
+| `1.3.0` | ADR 0001 | Minors, defaults, fallbacks, pins on relations and `returns`, `migrate` blocks, `deprecates` on types and enums. All `init`-only additions; `DeprecatesClause.UntilIso8601` becomes `string?`. See `Gravity.Dsl.Ast/README.md` §1.3.0. |
 
 The current value lives at `Gravity.Dsl.Ast/AstVersion.cs:15`:
 
 ```csharp
-public const string Value = "1.2.0";
+public const string Value = "1.3.0";
 ```
 
 ### 3.5 Bumping your range when the AST moves
@@ -459,6 +460,9 @@ public sealed record ResolvedModel(
 {
     public ImmutableSortedDictionary<string, ImmutableArray<int>> VersionIndex { get; init; }
         = ImmutableSortedDictionary<string, ImmutableArray<int>>.Empty.WithComparers(System.StringComparer.Ordinal);
+    public ModelBindings Bindings { get; init; }
+    public ImmutableSortedDictionary<DeclKey, DeclMigration> Migrations { get; init; }
+    public ImmutableSortedDictionary<DeclKey, EntityContract> Contracts { get; init; }
 }
 ```
 
@@ -468,6 +472,9 @@ public sealed record ResolvedModel(
 | `Files` | Original `SourceFile` list, preserves source order. Useful for emitters that emit one output per input file or want to recover the original `.gravity` path for a header. |
 | `FileImports` | Per-file import scope. Resolves an unqualified `Foo` in source `a.gravity` to the right declaration. Most emitters ignore it because `Declarations` is already keyed by FQN. |
 | `VersionIndex` | FQN → ascending list of declared versions. Phase 8 surface. Use this if you emit per-version artifacts. |
+| `Bindings` | What each reference names, major included. See §6.3. |
+| `Migrations` | For each major that deprecates another, the complete conversion both ways. See §6.4. |
+| `Contracts` | For each entity major, what the lock file records. Empty when a model was resolved without the pipeline. See §6.4. |
 
 ### 6.2 Iterating entities / value types / enums
 
@@ -514,40 +521,64 @@ public sealed record NamedTypeRef(
   `ContactInfo`; sometimes a dotted path).
 - `IsOptional` / `IsArray` are the `?` and `[]` modifiers.
 - `Version` is the optional `@N` qualifier from source (e.g.
-  `ContactInfo@2`). `null` means "no `@N` was written; bind to the
-  maximum declared version in scope" — the resolver did that
-  binding already if you need it.
+  `ContactInfo@2`). `null` means no `@N` was written, which the
+  resolver accepts only when the target has a single version.
 
-To resolve a `NamedTypeRef` to a concrete declaration:
-
-1. Compute the FQN. If `Name` is a dotted path, that is the FQN. If it
-   is a simple name, look it up in `FileImports` for the source file
-   that owns the referring declaration — that returns the bound
-   `TopLevelDecl`. Most emitters do the simple-name lookup once at the
-   start of `Emit` and cache the FQN per declaration.
-2. Resolve the version. If `Version` is non-null, you key
-   `Declarations` with `new DeclKey(fqn, version)`. If it is null,
-   `VersionIndex[fqn]` is non-empty (the resolver populates it) and the
-   last entry is the maximum version.
-
-### 6.4 Phase 8 versioning awareness
-
-Multiple versions of the same FQN can coexist in `Declarations`. They
-appear as separate `DeclKey` entries. If your target idiom does not
-support coexistence (e.g. a single language type per name), pick the
-maximum version per FQN and skip earlier ones. If it does, emit each
-version into a versioned subdirectory or with a versioned suffix.
-
-You can compute the "latest per FQN" filter in one pass:
+Do not resolve names yourself: ask the bindings, which hold what the
+resolver decided.
 
 ```csharp
-foreach (var (fqn, versions) in model.VersionIndex)
-{
-    int latest = versions[versions.Length - 1];
-    var decl = model.Declarations[new DeclKey(fqn, latest)];
-    // emit `decl` only
-}
+DeclKey? type   = model.Bindings.TargetOf(namedTypeRef);
+DeclKey? entity = model.Bindings.TargetOf(relation);
+DeclKey? answer = model.Bindings.AnswerOf(command);
 ```
+
+Bindings are held per AST node, so look up the node you were given, not a
+copy made with `with`. `null` means the node was not bound, as in a model
+built by hand in a test.
+
+### 6.4 Several majors of one declaration
+
+Majors of one FQN coexist in `Declarations` as separate `DeclKey` entries.
+**Never write two of them under one name.** Either give each a name that
+carries its major, or keep to the latest and whatever it pins, or refuse
+the model with a diagnostic of your own. The built-in emitters do this:
+
+| Emitter | Several majors |
+| --- | --- |
+| `csharp` | By default, the latest major of each declaration plus the majors these pin; a declaration with several gets a `VN` suffix. With `past_majors: true`, every major under a permanent name: major 1 is `Money`, major 2 is `MoneyV2`, and so for `EmployeeStateV2`, events, commands and file names. Two declarations that end up with one name are `CSE001`. |
+| `json-schema` | One file per major, `Money.v1.json` and `Money.v2.json`; a `$ref` points at the pinned one. |
+| `postgres-ddl` | One set of objects per major, `invoice_v1` and `invoice_v2`; a foreign key points at the pinned one. Moving rows between them is not generated. |
+| `outline` (sample) | One file per major, `Money.v1.md` and `Money.v2.md`. |
+
+Turning `past_majors` on in a model whose only version of something is
+above 1 renames it (`Badge` version 3 becomes `BadgeV3`). Turn it on before
+code depends on the names.
+
+**Converting between majors.** `model.Migrations[key]` describes the step
+between `key` and the major it deprecates. Every member of both sides is
+there, declared or derived, with one `Conversion` per direction:
+
+| `ConversionKind` | Generate |
+| --- | --- |
+| `Same` | A copy. |
+| `Convert` | A lossless widening, or a call to the conversion of the referenced type, through arrays, maps and optionals. |
+| `Value` | The literal in `Conversion.Value`. For an enum value or a state, the one to use instead. |
+| `Dropped` | Nothing: the member does not exist on that side. |
+| `HandWritten` | A hook the application must implement. |
+
+Majors further apart are reached one step at a time.
+
+**Contracts.** `model.Contracts[key]` gives the accepted minor of an entity
+major, whether it shipped, whether it is the latest, the declarations its
+shape reaches, and for each enum in it the minor at which each value
+appeared with its fallback. That history belongs to the entity: one enum
+may have gained the same value at minor 2 of one entity and minor 1 of
+another. A writer that serves a reader at minor M replaces each value whose
+`SinceMinor` is above M by its `Fallback`, repeatedly if needed.
+
+**Defaults.** `FieldDecl.Default` and `PropertyDecl.Default` are for readers
+of messages that lack the field. The built-in emitters do not print them.
 
 ---
 

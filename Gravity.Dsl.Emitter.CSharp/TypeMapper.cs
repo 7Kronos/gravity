@@ -7,14 +7,14 @@ namespace Gravity.Dsl.Emitter.CSharp;
 /// mapping is fixed per FR-010: each primitive has exactly one C# spelling, the
 /// optional marker (<c>?</c>) becomes a nullable annotation, and the array marker
 /// (<c>[]</c>) becomes <see cref="System.Collections.Immutable.ImmutableArray{T}"/>.
-/// Named references emit verbatim as the simple C# type name.
+/// Named references emit the name <see cref="TypeNames"/> gives the major they are bound to.
 /// </summary>
 internal static class TypeMapper
 {
-    /// <summary>Render <paramref name="typeRef"/> as a C# type expression.</summary>
-    public static string Render(TypeRef typeRef)
+    /// <summary>Render <paramref name="typeRef"/> as a C# type expression; <paramref name="nameOf"/> names user types.</summary>
+    public static string Render(TypeRef typeRef, System.Func<NamedTypeRef, string> nameOf)
     {
-        var (core, isOptional, isArray) = Decompose(typeRef);
+        var (core, isOptional, isArray) = Decompose(typeRef, nameOf);
         // Per FR-011 the parser preserves both bools but not the textual order;
         // we emit `ImmutableArray<T>?` for Optional+Array (mirrors the canonical
         // SourceWriter ordering, which prints `?` before `[]`).
@@ -25,15 +25,16 @@ internal static class TypeMapper
         return isOptional ? core + "?" : core;
     }
 
-    private static (string Core, bool IsOptional, bool IsArray) Decompose(TypeRef tr) => tr switch
+    private static (string Core, bool IsOptional, bool IsArray) Decompose(
+        TypeRef tr, System.Func<NamedTypeRef, string> nameOf) => tr switch
     {
         PrimitiveTypeRef p => (PrimitiveName(p.Kind), p.IsOptional, p.IsArray),
-        NamedTypeRef n => (n.Name, n.IsOptional, n.IsArray),
+        NamedTypeRef n => (nameOf(n), n.IsOptional, n.IsArray),
         // A map renders as an immutable dictionary; key and value are rendered
         // recursively so nested modifiers (e.g. Map<String, String[]>) carry
         // through. The outer ?/[] modifiers wrap the dictionary like any other type.
         MapTypeRef m => (
-            "ImmutableDictionary<" + Render(m.Key) + ", " + Render(m.Value) + ">",
+            "ImmutableDictionary<" + Render(m.Key, nameOf) + ", " + Render(m.Value, nameOf) + ">",
             m.IsOptional, m.IsArray),
         _ => throw new System.InvalidOperationException(
             "unsupported TypeRef " + tr.GetType().FullName)

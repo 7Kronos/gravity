@@ -58,15 +58,13 @@ internal static class CommandReqRespRenderer
         ResolvedModel model,
         IReadOnlySet<string> multiVersionFqns)
     {
-        // FR-313: response is always a $ref. Phase 8 forbids @N on `returns`,
-        // so the type ref carries Version=null; MapNamedType resolves the
-        // target's namespace + multi-version layout.
+        // FR-313: response is always a $ref, to the major `returns` is bound to.
         var synthetic = new NamedTypeRef(
             Name: cmd.ReturnsType,
             IsOptional: false,
             IsArray: false,
             Span: cmd.Span,
-            Version: null);
-        return TypeMapper.MapNamedType(synthetic, referrerNamespace, model, multiVersionFqns);
+            Version: cmd.ReturnsVersion);
+        return TypeMapper.MapNamedType(synthetic, model.Bindings.AnswerOf(cmd), referrerNamespace, model, multiVersionFqns);
     }
 }

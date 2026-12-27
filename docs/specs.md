@@ -159,17 +159,59 @@ enum ContractType { CDI, CDD, Freelance, Intern, Apprentice }
 
 ### 4.4 Versioning
 
-Entities and value types declare a version. Additive changes are allowed within a version. Breaking changes require a new version with explicit deprecation:
+An entity's version is `major.minor`; a bare integer reads as `N.0`. Value types and enums carry a major only. A change every existing reader survives takes the next minor. Any other change takes a new major, declared beside the old one, which stays in the source as long as its messages exist:
 
 ```gravity
-entity Employee version 2
-  deprecates version 1 until "2026-12-31"
-{
-  // ...
+type Money version 1 { value: Decimal; }
+
+type Money version 2 deprecates version 1 {
+  amount: Decimal;
+  currency: String = "EUR";
+
+  migrate {
+    rename value to amount;
+  }
+}
+
+entity Employee version 2.1 deprecates version 1 until "2026-12-31" {
+  identity id: UUID;
+  properties {
+    salary: Money@2;
+    grade: Int;
+  }
+  migrate {
+    rename pay to salary;
+    add grade = 1;
+    remove nickname = null;
+  }
 }
 ```
 
-The toolchain refuses to compile if v2 makes a breaking change against v1 without `deprecates`. Breaking changes are: field removal, type narrowing, lifecycle state removal, command removal, and semantic-changing default changes.
+**References.** Once a declaration has several versions, every reference to it names one (`Money@2`), on fields, relation targets and `returns` alike. A model with a single version of everything never writes a version on a reference.
+
+**Migration.** A new major states how to convert from and to the previous one. Renames work both ways. An added field states the value it takes when reading an old message; a removed one, the value an old reader gets. What cannot be derived is declared `by hand`, and the target supplies the code. Lossless widenings, optional and defaulted additions, and raised pins need no step. A major with a difference that is neither derived nor declared does not compile. `until` is optional: without it a deprecation never expires.
+
+**Defaults and fallbacks.** A field may have a default (`grade: Int = 1`), used when a message does not carry it. An enum value or a lifecycle state added after its declaration names the existing one to hand to a reader that does not know it (`Disputed fallback Pending`), and goes last.
+
+**The lock.** `gravity.lock`, in the root of the model and committed with it, records the accepted contract of every entity at each major: its declaration and every declaration it reaches, the minor, whether it shipped, and the minor at which each enum value appeared. `check`, `gen` and the MSBuild target require it and compare the source with it. The `gravc lock` verbs are the only things that write it:
+
+| Verb | Does |
+| --- | --- |
+| `create` | Records the current shapes, as unshipped. Once per model. |
+| `accept` | Records the changes made since. A version that never shipped takes any change. A shipped one takes minor changes, with its minor raised by one. |
+| `ship` | Marks every accepted version as shipped. Meant for the release workflow. |
+| `retire --entity <Name@major>` | Forgets a shipped version whose declaration was removed. |
+
+A change is always judged against the shape that shipped, not against the last one accepted, so two steps never get through what one step would not. A shipped past major is history: its declaration is not edited, and only a minor change to a type it shares still reaches it.
+
+| Minor | Major |
+| --- | --- |
+| Optional or defaulted field added | Field removed, renamed or reordered; required field added |
+| Event or command added; optional or defaulted argument added | Event, command or argument removed; required argument added |
+| Enum value or state added last, with a fallback | Value or state removed, reordered, or added without a fallback |
+| Optional or many relation added; relation moved to another major whose identity has the same type | Required relation added; identity type changed |
+| Transition added or removed | Any type changed, a wider one included; pin of a field changed |
+| | Default, fallback, answer or side effect changed; anything no rule names |
 
 ### 4.5 Emitter directives
 

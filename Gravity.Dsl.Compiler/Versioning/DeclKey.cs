@@ -18,6 +18,10 @@ public readonly record struct DeclKey(string Fqn, int Version) : IComparable<Dec
         int c = string.CompareOrdinal(Fqn, other.Fqn);
         return c != 0 ? c : Version.CompareTo(other.Version);
     }
+
+    /// <summary><c>hr.Employee@2</c>, the form references and the lock file use.</summary>
+    public override string ToString() =>
+        Fqn + "@" + Version.ToString(System.Globalization.CultureInfo.InvariantCulture);
 }
 
 /// <summary>

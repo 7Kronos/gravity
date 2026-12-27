@@ -1,29 +1,67 @@
 namespace billing;
 
-type Money version 2 {
+type Money {
+    value: Decimal;
+}
+
+type Money version 2 deprecates version 1 {
     amount: Decimal;
-    currency: String;
+    currency: String = "EUR";
+
+    migrate {
+        rename value to amount;
+    }
+}
+
+enum PaymentStatus {
+    Pending,
+    Paid,
+    Disputed fallback Pending
 }
 
 entity Invoice version 1 {
     identity id: UUID;
 
     properties {
-        payment: Money@2;
-        refund: Money@2?;
-        line_items: Money@2[];
-        optional_amounts: Money@2?[];
+        payment: Money@1;
+        refund: Money@1?;
+        lines: Money@1?[];
+        reference: Int;
+        memo: String;
     }
 }
 
 entity Invoice version 2 deprecates version 1 until "2026-12-31" {
     identity id: UUID;
 
+    relations {
+        replaces: Invoice@2? cardinality one;
+    }
+
     properties {
         payment: Money@2;
         refund: Money@2?;
-        line_items: Money@2[];
-        optional_amounts: Money@2?[];
+        lines: Money@2?[];
+        reference: String;
+        status: PaymentStatus = Pending;
         issued_on: Date;
+    }
+
+    events {
+        Refunded {
+            refund: Money@2;
+        };
+    }
+
+    commands {
+        Refund(amount: Money@2)
+            returns Invoice@2
+            with side_effect Refunded;
+    }
+
+    migrate {
+        change reference by hand;
+        add issued_on by hand;
+        remove memo = "";
     }
 }

@@ -9,9 +9,8 @@ using Xunit;
 namespace Gravity.Dsl.Tests.Emitter.PostgresDdl;
 
 /// <summary>
-/// AC-5.8 — per-entity-version migration ledger. V1 is the full baseline;
-/// V&lt;N&gt; carries forward-only ALTER statements for new properties /
-/// relations / lifecycle states. No DROP, no ALTER COLUMN TYPE.
+/// AC-5.8 — per-entity-version migration ledger. V&lt;N&gt; creates the objects of
+/// major N beside those of the others: no ALTER, no DROP.
 /// </summary>
 public sealed class MigrationTests
 {
@@ -61,13 +60,13 @@ public sealed class MigrationTests
         files.Should().ContainKey("schema/x/Doc.v2.sql");
         files.Should().NotContainKey("schema/x/Doc.sql");
 
-        // V1 baseline + V2 diff.
+        // One migration per major.
         files.Should().ContainKey("migrations/x/V1__Doc.sql");
         files.Should().ContainKey("migrations/x/V2__Doc.sql");
     }
 
     [Fact]
-    public void V2Migration_OnlyEmitsAdditiveStatementsForNewMembers()
+    public void V2Migration_CreatesTheObjectsOfItsOwnMajor()
     {
         var (files, result) = Emit("""
             namespace x;
@@ -92,15 +91,11 @@ public sealed class MigrationTests
             """);
         result.Diagnostics.Should().BeEmpty();
 
+        // Majors live side by side, so V2 creates its own objects and touches none of V1's.
         var v2 = files["migrations/x/V2__Doc.sql"];
-        // New properties.
-        v2.Should().Contain("ALTER TABLE public.doc_v2 ADD COLUMN IF NOT EXISTS summary TEXT;");
-        v2.Should().Contain("ALTER TABLE public.doc_v2 ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ NOT NULL;");
-        // New lifecycle state.
-        v2.Should().Contain("ALTER TYPE public.doc_v2_state ADD VALUE IF NOT EXISTS 'Archived';");
-
-        // No DROP / ALTER COLUMN TYPE anywhere.
-        v2.Should().NotContainAny("DROP COLUMN", "DROP TABLE", "ALTER COLUMN", "DROP TYPE");
+        v2.Should().Be(files["schema/x/Doc.v2.sql"]);
+        v2.Should().Contain("CREATE TABLE IF NOT EXISTS public.doc_v2");
+        v2.Should().NotContainAny("doc_v1", "ALTER TYPE", "ADD COLUMN", "DROP");
     }
 
     [Fact]

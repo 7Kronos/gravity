@@ -27,7 +27,7 @@ public static class HarnessRuleIds
     /// <summary>HARN007 — IncrementalBuild harness subcommand failed: second build (no source change) still ran GravityDslGenTask (FR-3014, AC-9.15).</summary>
     public const string Harn007 = "HARN007";
 
-    /// <summary>HARN008 — IncrementalBuild harness subcommand failed: third build (after touch) did not re-run GravityDslGenTask (FR-3014, AC-9.15).</summary>
+    /// <summary>HARN008 — IncrementalBuild harness subcommand failed: a build after a source touch, or after the lock or a source was removed, did not re-run GravityDslGenTask (FR-3014, AC-9.15).</summary>
     public const string Harn008 = "HARN008";
 
     /// <summary>HARN009 — PackDeterminism harness subcommand failed: normalised .nupkg SHA-256 hashes are not equal across two packs (FR-3015, AC-9.7-pack).</summary>

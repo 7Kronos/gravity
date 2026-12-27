@@ -115,23 +115,23 @@ public sealed class VersionSuffixParserTests
     }
 
     [Fact]
-    public void RelationTarget_WithVersionSuffix_EmitsParse020()
+    public void RelationTarget_WithVersionSuffix_IsKept()
     {
         var src = "entity X version 1 { identity id: UUID; "
                + "relations { paid_by: Employee@2 cardinality one; } }\n";
         var result = Parser.Parse("test.gravity", src);
-        result.Diagnostics.Should().Contain(d => d.RuleId == "PARSE020"
-            && d.Message.Contains("not permitted on relation targets"));
+        result.Diagnostics.Should().BeEmpty();
+        ((EntityDecl)result.File!.Declarations[0]).Relations[0].TargetVersion.Should().Be(2);
     }
 
     [Fact]
-    public void CommandReturns_WithVersionSuffix_EmitsParse020()
+    public void CommandReturns_WithVersionSuffix_IsKept()
     {
         var src = "entity X version 1 { identity id: UUID; events { Submitted {}; } "
                + "commands { Submit() returns SubmissionResult@2 with side_effect Submitted; } }\n";
         var result = Parser.Parse("test.gravity", src);
-        result.Diagnostics.Should().Contain(d => d.RuleId == "PARSE020"
-            && d.Message.Contains("not permitted on command return types"));
+        result.Diagnostics.Should().BeEmpty();
+        ((EntityDecl)result.File!.Declarations[0]).Commands[0].ReturnsVersion.Should().Be(2);
     }
 
     // -------- Negative numeric-overflow cases on the bare 'version N' literal --------

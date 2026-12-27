@@ -14,7 +14,7 @@ namespace Gravity.Dsl.Compiler.Resolution;
 /// merges per-file declarations into a single <see cref="DeclKey"/>-keyed map, validates
 /// the import graph (cycles, missing files, ambiguous simple names), and admits
 /// multi-version coexistence only through an explicit <c>deprecates</c> chain
-/// (Phase 8, FR-120..FR-127). Rules emitted: <c>RES001..RES006</c>.
+/// (Phase 8, FR-120..FR-127). Rules emitted: <c>RES001..RES008</c>.
 /// </summary>
 public static class Resolver
 {
@@ -26,32 +26,11 @@ public static class Resolver
     /// </summary>
     public static ResolveResult Resolve(IReadOnlyList<SourceFile> files, string inputRoot)
     {
-        var (result, _) = ResolveCore(files, inputRoot, collectBindings: false);
-        return result;
-    }
-
-    /// <summary>
-    /// Test-only overload that exposes the resolver's internal type-ref-to-decl binding
-    /// table. Returns the standard <see cref="ResolveResult"/> plus a dictionary mapping
-    /// each resolved <see cref="NamedTypeRef"/> to its bound <see cref="DeclKey"/> so
-    /// callers can assert (e.g. AC-8.13) that an unqualified <c>Project</c> bound to
-    /// <c>Project@2</c>. The dictionary contains only successful bindings; unresolved
-    /// type refs are omitted. See plan.md §3.4(e).
-    /// </summary>
-    internal static (ResolveResult Result, IReadOnlyDictionary<NamedTypeRef, DeclKey> Bindings)
-        ResolveWithBindings(IReadOnlyList<SourceFile> files, string inputRoot)
-        => ResolveCore(files, inputRoot, collectBindings: true);
-
-    private static (ResolveResult Result, IReadOnlyDictionary<NamedTypeRef, DeclKey> Bindings)
-        ResolveCore(IReadOnlyList<SourceFile> files, string inputRoot, bool collectBindings)
-    {
         if (files is null) throw new ArgumentNullException(nameof(files));
         if (inputRoot is null) throw new ArgumentNullException(nameof(inputRoot));
 
         var diagnostics = new List<Diagnostic>();
-        var bindings = collectBindings
-            ? new Dictionary<NamedTypeRef, DeclKey>(ReferenceEqualityComparer.Instance)
-            : null;
+        var bindings = new Dictionary<object, DeclKey>(ReferenceEqualityComparer.Instance);
         string canonicalInputRoot = Path.GetFullPath(inputRoot);
 
         // Sort input files by path for determinism (plan.md §4).
@@ -84,7 +63,7 @@ public static class Resolver
                         diagnostics.Add(new Diagnostic(
                             DiagnosticSeverity.Error,
                             "RES004",
-                            "entity '" + fqn + "' is declared more than once; multi-version coexistence requires a deprecates chain",
+                            Kind(decl) + " '" + fqn + "' is declared more than once; multi-version coexistence requires a deprecates chain",
                             decl.Span));
                     }
                     continue;
@@ -107,19 +86,21 @@ public static class Resolver
                 int prev = versions[i - 1];
                 int next = versions[i];
                 var nextDecl = declMap[new DeclKey(fqn, next)];
-                bool chained = nextDecl is EntityDecl ent
-                    && ent.Deprecates is { } dep
+                bool chained = nextDecl.GetType() == declMap[new DeclKey(fqn, prev)].GetType()
+                    && nextDecl.DeprecatesClause() is { } dep
                     && dep.Version == prev;
                 if (!chained)
                 {
                     diagnostics.Add(new Diagnostic(
                         DiagnosticSeverity.Error,
                         "RES004",
-                        "entity '" + fqn + "' is declared more than once; multi-version coexistence requires a deprecates chain",
+                        Kind(nextDecl) + " '" + fqn + "' is declared more than once; multi-version coexistence requires a deprecates chain",
                         nextDecl.Span));
                 }
             }
         }
+
+        foreach (var (key, decl) in declMap) DuplicateNames.Report(key, decl, diagnostics);
 
         // Validate import graph: missing imports, cycles.
         var fileImports = new Dictionary<string, ImmutableSortedDictionary<string, TopLevelDecl>>(StringComparer.Ordinal);
@@ -176,11 +157,6 @@ public static class Resolver
             DetectCycles(NormalizePath(f.Path), importsResolved, color, new Stack<string>(),
                 cycleReported, diagnostics, byPath);
         }
-
-        // Per-file imports-transitive closure: file paths reachable from each file
-        // (own file included) via the resolved import graph. Used by FR-126 to filter
-        // VersionIndex to versions "in scope" for unqualified refs.
-        var transitiveImports = BuildTransitiveImports(sortedFiles, importsResolved);
 
         // Per-file import scope: simple-name -> canonical decl (max-version preferred).
         // Ambiguity caught at first use (RES005) but we precompute the conflicting simple
@@ -260,23 +236,6 @@ public static class Resolver
 
         // Build a per-file map: simple-name -> FQN, for version-aware lookups in CheckTypeRef.
         var fileSimpleToFqn = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
-        // Build a per-(FQN, Version) -> declaring file path. Used to filter VersionIndex
-        // by the importing file's imports-transitive scope per FR-126.
-        var declKeyToFile = new Dictionary<DeclKey, string>();
-        foreach (var f in sortedFiles)
-        {
-            string ns = f.Namespace?.Name ?? string.Empty;
-            string fpath = NormalizePath(f.Path);
-            foreach (var decl in f.Declarations)
-            {
-                string fqn = ns.Length == 0 ? decl.Name : ns + "." + decl.Name;
-                var key = new DeclKey(fqn, decl.Version);
-                if (!declKeyToFile.ContainsKey(key))
-                {
-                    declKeyToFile[key] = fpath;
-                }
-            }
-        }
         foreach (var f in sortedFiles)
         {
             string fpath = NormalizePath(f.Path);
@@ -308,70 +267,35 @@ public static class Resolver
             fileSimpleToFqn[fpath] = map;
         }
 
-        // RES003: missing definition. Walk relation targets, command returns, properties,
-        // event payloads, and command arguments and verify each named type ref is resolvable.
-        // Phase 8 (FR-126/FR-127) extends the unqualified case to filter by imports-transitive
-        // scope and the qualified case to emit a missing-version variant of RES003.
+        // RES003 / RES007: every reference must name a declaration in scope, and must name
+        // its version once that declaration has more than one (ADR 0001).
         foreach (var f in sortedFiles)
         {
             string fpath = NormalizePath(f.Path);
-            var scope = fileImports[fpath];
-            var simpleToFqn = fileSimpleToFqn[fpath];
-            var visible = transitiveImports[fpath];
+            var references = new ReferenceBinder(fileSimpleToFqn[fpath], versionIndex, bindings, diagnostics);
             foreach (var decl in f.Declarations)
             {
                 if (decl is EntityDecl entity)
                 {
-                    CheckIdentityType(entity.Identity, scope, simpleToFqn, visible, declKeyToFile,
-                        versionIndex, declMap, bindings, diagnostics);
+                    references.Bind(entity.Identity.Type);
                     foreach (var rel in entity.Relations)
                     {
-                        if (!scope.ContainsKey(rel.TargetEntity))
-                        {
-                            diagnostics.Add(new Diagnostic(
-                                DiagnosticSeverity.Error,
-                                "RES003",
-                                "name '" + rel.TargetEntity + "' is not defined or imported in this scope",
-                                rel.Span));
-                        }
+                        references.Bind(rel.TargetEntity, rel.TargetVersion, rel.Span, rel);
                     }
-                    foreach (var prop in entity.Properties)
-                    {
-                        CheckTypeRef(prop.Type, scope, simpleToFqn, visible, declKeyToFile,
-                            versionIndex, declMap, bindings, diagnostics);
-                    }
+                    foreach (var prop in entity.Properties) references.Bind(prop.Type);
                     foreach (var evt in entity.Events)
                     {
-                        foreach (var fld in evt.Payload)
-                        {
-                            CheckTypeRef(fld.Type, scope, simpleToFqn, visible, declKeyToFile,
-                                versionIndex, declMap, bindings, diagnostics);
-                        }
+                        foreach (var fld in evt.Payload) references.Bind(fld.Type);
                     }
                     foreach (var cmd in entity.Commands)
                     {
-                        foreach (var arg in cmd.Arguments)
-                        {
-                            CheckTypeRef(arg.Type, scope, simpleToFqn, visible, declKeyToFile,
-                                versionIndex, declMap, bindings, diagnostics);
-                        }
-                        if (!scope.ContainsKey(cmd.ReturnsType))
-                        {
-                            diagnostics.Add(new Diagnostic(
-                                DiagnosticSeverity.Error,
-                                "RES003",
-                                "name '" + cmd.ReturnsType + "' is not defined or imported in this scope",
-                                cmd.Span));
-                        }
+                        foreach (var arg in cmd.Arguments) references.Bind(arg.Type);
+                        references.Bind(cmd.ReturnsType, cmd.ReturnsVersion, cmd.Span, cmd);
                     }
                 }
                 else if (decl is ValueTypeDecl vt)
                 {
-                    foreach (var fld in vt.Fields)
-                    {
-                        CheckTypeRef(fld.Type, scope, simpleToFqn, visible, declKeyToFile,
-                            versionIndex, declMap, bindings, diagnostics);
-                    }
+                    foreach (var fld in vt.Fields) references.Bind(fld.Type);
                 }
             }
         }
@@ -387,28 +311,32 @@ public static class Resolver
         {
             if (d.Severity == DiagnosticSeverity.Error &&
                 (d.RuleId == "RES001" || d.RuleId == "RES002" || d.RuleId == "RES003"
-                    || d.RuleId == "RES005" || d.RuleId == "RES006"))
+                    || d.RuleId == "RES005" || d.RuleId == "RES006" || d.RuleId == "RES008"))
             {
                 hasFatal = true;
                 break;
             }
         }
 
-        var model = hasFatal
-            ? null
-            : new ResolvedModel(declMap.ToImmutable(), sortedFiles, fileImports)
-            {
-                VersionIndex = versionIndex,
-            };
-        return (
-            new ResolveResult(model, diagnostics),
-            bindings ?? (IReadOnlyDictionary<NamedTypeRef, DeclKey>)
-                new Dictionary<NamedTypeRef, DeclKey>(ReferenceEqualityComparer.Instance));
+        if (hasFatal) return new ResolveResult(null, diagnostics);
+        var model = new ResolvedModel(declMap.ToImmutable(), sortedFiles, fileImports)
+        {
+            VersionIndex = versionIndex,
+            Bindings = new ModelBindings(bindings),
+        };
+        return new ResolveResult(model with { Migrations = MigrationPlanner.Plan(model, new DiagnosticSink()) }, diagnostics);
     }
 
+    private static string Kind(TopLevelDecl decl) => decl switch
+    {
+        ValueTypeDecl => "type",
+        EnumDecl => "enum",
+        _ => "entity"
+    };
+
     /// <summary>
-    /// Build the FQN → versions-ascending index (FR-122). Phase 8 multi-version
-    /// admission and FR-126's "resolve unqualified to max" both consume this.
+    /// Build the FQN → versions-ascending index (FR-122). Consumed by the
+    /// multi-version admission and by the rule that a reference names its version.
     /// </summary>
     private static ImmutableSortedDictionary<string, ImmutableArray<int>> BuildVersionIndex(
         ImmutableSortedDictionary<DeclKey, TopLevelDecl>.Builder declMap)
@@ -432,143 +360,62 @@ public static class Resolver
         return builder.ToImmutable();
     }
 
-    /// <summary>
-    /// Build per-file transitive import closures (file's own path plus every file reachable
-    /// via the resolved import graph). Used by FR-126 to filter the version index to
-    /// versions declared in files in scope.
-    /// </summary>
-    private static Dictionary<string, HashSet<string>> BuildTransitiveImports(
-        IReadOnlyList<SourceFile> sortedFiles,
-        Dictionary<string, List<string>> importsResolved)
+    /// <summary>Binds the references of one file, reporting <c>RES003</c> and <c>RES007</c>.</summary>
+    private sealed record ReferenceBinder(
+        IReadOnlyDictionary<string, string> SimpleToFqn,
+        ImmutableSortedDictionary<string, ImmutableArray<int>> VersionIndex,
+        Dictionary<object, DeclKey> Bindings,
+        List<Diagnostic> Diagnostics)
     {
-        var result = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-        foreach (var f in sortedFiles)
+        public void Bind(TypeRef type)
         {
-            string fpath = NormalizePath(f.Path);
-            var visited = new HashSet<string>(StringComparer.Ordinal) { fpath };
-            var stack = new Stack<string>();
-            stack.Push(fpath);
-            while (stack.Count > 0)
+            // The key of a map is constrained to a scalar primitive (VAL031), but
+            // recursing is harmless and keeps named-type values resolvable.
+            if (type is MapTypeRef map)
             {
-                var node = stack.Pop();
-                if (!importsResolved.TryGetValue(node, out var children)) continue;
-                foreach (var c in children)
-                {
-                    if (visited.Add(c))
-                    {
-                        stack.Push(c);
-                    }
-                }
+                Bind(map.Key);
+                Bind(map.Value);
             }
-            result[fpath] = visited;
-        }
-        return result;
-    }
-
-    private static void CheckIdentityType(
-        IdentityDecl id,
-        ImmutableSortedDictionary<string, TopLevelDecl> scope,
-        Dictionary<string, string> simpleToFqn,
-        HashSet<string> visibleFiles,
-        Dictionary<DeclKey, string> declKeyToFile,
-        ImmutableSortedDictionary<string, ImmutableArray<int>> versionIndex,
-        ImmutableSortedDictionary<DeclKey, TopLevelDecl>.Builder declMap,
-        Dictionary<NamedTypeRef, DeclKey>? bindings,
-        List<Diagnostic> diagnostics)
-    {
-        CheckTypeRef(id.Type, scope, simpleToFqn, visibleFiles, declKeyToFile,
-            versionIndex, declMap, bindings, diagnostics);
-    }
-
-    private static void CheckTypeRef(
-        TypeRef tr,
-        ImmutableSortedDictionary<string, TopLevelDecl> scope,
-        Dictionary<string, string> simpleToFqn,
-        HashSet<string> visibleFiles,
-        Dictionary<DeclKey, string> declKeyToFile,
-        ImmutableSortedDictionary<string, ImmutableArray<int>> versionIndex,
-        ImmutableSortedDictionary<DeclKey, TopLevelDecl>.Builder declMap,
-        Dictionary<NamedTypeRef, DeclKey>? bindings,
-        List<Diagnostic> diagnostics)
-    {
-        // A map references types through its key and value; resolve both. The key
-        // is constrained to a scalar primitive (VAL031), but recursing is harmless
-        // and keeps named-type values (e.g. Map<String, ContactInfo>) resolvable.
-        if (tr is MapTypeRef map)
-        {
-            CheckTypeRef(map.Key, scope, simpleToFqn, visibleFiles, declKeyToFile,
-                versionIndex, declMap, bindings, diagnostics);
-            CheckTypeRef(map.Value, scope, simpleToFqn, visibleFiles, declKeyToFile,
-                versionIndex, declMap, bindings, diagnostics);
-            return;
-        }
-
-        if (tr is not NamedTypeRef named) return;
-
-        // Simple-name in scope? (Phase 0–3 semantics for "name not found".)
-        if (!scope.ContainsKey(named.Name))
-        {
-            diagnostics.Add(new Diagnostic(
-                DiagnosticSeverity.Error,
-                "RES003",
-                "name '" + named.Name + "' is not defined or imported in this scope",
-                named.Span));
-            return;
-        }
-
-        // Recover the FQN bound to this simple name in this file's scope.
-        if (!simpleToFqn.TryGetValue(named.Name, out var fqn))
-        {
-            // Defensive: if we have it in `scope` but not in our parallel map, fall back
-            // to the Phase 0–3 message — should not happen, but keeps behaviour safe.
-            diagnostics.Add(new Diagnostic(
-                DiagnosticSeverity.Error,
-                "RES003",
-                "name '" + named.Name + "' is not defined or imported in this scope",
-                named.Span));
-            return;
-        }
-
-        if (named.Version is { } requestedVersion)
-        {
-            // FR-127: exact-version lookup. Hit -> bind. Miss but name in scope -> missing-version variant.
-            var requestedKey = new DeclKey(fqn, requestedVersion);
-            if (declMap.TryGetValue(requestedKey, out _))
+            else if (type is NamedTypeRef named)
             {
-                bindings?.Add(named, requestedKey);
+                Bind(named.Name, named.Version, named.Span, named);
+            }
+        }
+
+        public void Bind(string name, int? version, SourceSpan span, object node)
+        {
+            if (!SimpleToFqn.TryGetValue(name, out var fqn) || !VersionIndex.TryGetValue(fqn, out var versions))
+            {
+                Error("RES003", "name '" + name + "' is not defined or imported in this scope", span);
                 return;
             }
-            // Render available versions in ordinal ascending order. Per FR-127.
-            string list = versionIndex.TryGetValue(fqn, out var vs) ? FormatVersionList(vs) : string.Empty;
-            diagnostics.Add(new Diagnostic(
-                DiagnosticSeverity.Error,
-                "RES003",
-                "type '" + named.Name + "@" + requestedVersion.ToString(CultureInfo.InvariantCulture)
-                    + "' is not declared; '" + named.Name + "' exists with versions " + list,
-                named.Span));
-            return;
+            if (version is { } requested)
+            {
+                if (versions.Contains(requested))
+                {
+                    Bindings[node] = new DeclKey(fqn, requested);
+                    return;
+                }
+                Error("RES003",
+                    "type '" + name + "@" + requested.ToString(CultureInfo.InvariantCulture)
+                        + "' is not declared; '" + name + "' exists with versions " + FormatVersionList(versions),
+                    span);
+                return;
+            }
+            // Bound to the highest so later passes can run; the error still fails the build.
+            Bindings[node] = new DeclKey(fqn, versions[^1]);
+            if (versions.Length > 1)
+            {
+                Error("RES007",
+                    "reference to '" + name + "' must name its version: '" + name + "' has versions "
+                        + FormatVersionList(versions) + "; write '" + name + "@"
+                        + versions[^1].ToString(CultureInfo.InvariantCulture) + "' or the one it means",
+                    span);
+            }
         }
 
-        // FR-126: unqualified -> max-version filtered to imports-transitive scope.
-        // For each declared version of the FQN, the *specific (fqn, version)*'s declaring
-        // file must be in the current file's imports-transitive closure (AC-8.13b).
-        if (versionIndex.TryGetValue(fqn, out var allVersions))
-        {
-            int maxInScope = -1;
-            foreach (var v in allVersions)
-            {
-                if (!declMap.ContainsKey(new DeclKey(fqn, v))) continue;
-                if (!declKeyToFile.TryGetValue(new DeclKey(fqn, v), out var declFile)) continue;
-                if (visibleFiles.Contains(declFile))
-                {
-                    if (v > maxInScope) maxInScope = v;
-                }
-            }
-            if (maxInScope >= 0)
-            {
-                bindings?.Add(named, new DeclKey(fqn, maxInScope));
-            }
-        }
+        private void Error(string ruleId, string message, SourceSpan span) =>
+            Diagnostics.Add(new Diagnostic(DiagnosticSeverity.Error, ruleId, message, span));
     }
 
     private static string FormatVersionList(ImmutableArray<int> versions)

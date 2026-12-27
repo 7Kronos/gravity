@@ -1,31 +1,40 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
 using FluentAssertions;
 using Gravity.Dsl.Ast;
+using Gravity.Dsl.Tests.Helpers;
 using Xunit;
 
 namespace Gravity.Dsl.Tests;
 
 /// <summary>
-/// Phase 8 / T111 / AC-8.14. Pins the literal AST version value so accidental
-/// bumps surface as test failures.
+/// What a plugin compiled against an earlier AST relies on: the version its range is
+/// compared with, and every public signature it was compiled against.
 /// </summary>
-/// <remarks>
-/// AC-8.14 has two halves: (1) the literal-value assertion (covered here); and
-/// (2) a regression that loads a vendored 1.0.0 <c>Gravity.Dsl.Ast.dll</c> into
-/// an isolated <c>AssemblyLoadContext</c> and asserts a stub emitter compiled
-/// against 1.0.0 still loads against the live 1.1.0 host. The vendored-1.0.0
-/// half requires a published 1.0.0 nupkg which does not exist yet (Phase 3 did
-/// not publish to NuGet) — see the TODO below.
-/// </remarks>
 public sealed class AstStabilityTests
 {
     [Fact]
-    public void AstVersion_IsLockedAt_1_2_0()
+    public void AstVersion_IsLockedAt_1_3_0()
     {
-        AstVersion.Value.Should().Be("1.2.0");
+        AstVersion.Value.Should().Be("1.3.0");
     }
 
-    // TODO: requires vendored 1.0.0 Gravity.Dsl.Ast.dll once Phase 10 OSS launch
-    // publishes one. The second half of AC-8.14 — loading a 1.0.0-compiled emitter
-    // assembly into an isolated AssemblyLoadContext and asserting it still binds
-    // against 1.1.0 — cannot be implemented until that artifact exists.
+    /// <summary>
+    /// <c>tests/golden/api</c> lists the public members of the three assemblies an emitter plugin
+    /// references, as they were when the AST was 1.2.0. None may go while plugins declare
+    /// <c>&gt;=1.0.0 &lt;2.0.0</c>: a missing one is a <see cref="MissingMethodException"/> at run time.
+    /// </summary>
+    [Theory]
+    [InlineData("Gravity.Dsl.Ast")]
+    [InlineData("Gravity.Dsl.Compiler")]
+    [InlineData("Gravity.Dsl.Emitter")]
+    public void EveryPublicMemberOf_1_2_0_IsStillThere(string assembly)
+    {
+        string golden = Path.Combine(SamplesLoader.RegistrySamplesDir(), "..", "..", "tests", "golden", "api", assembly + ".1.2.0.txt");
+        var before = File.ReadAllLines(golden).Where(l => l.Length > 0);
+
+        before.Except(PublicApi.Of(Assembly.Load(assembly)), StringComparer.Ordinal).Should().BeEmpty();
+    }
 }

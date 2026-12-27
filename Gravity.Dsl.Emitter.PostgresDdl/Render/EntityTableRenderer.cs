@@ -58,7 +58,7 @@ internal static class EntityTableRenderer
 
         string tableName = TableName(entity, key.Version, multiVersion);
         string identityColName = Identifier.ToSnakeCase(entity.Identity.FieldName);
-        string identityColType = TypeMapper.MapType(entity.Identity.Type, cfg, multiVersionFqns, declToFile);
+        string identityColType = TypeMapper.MapType(entity.Identity.Type, cfg, multiVersionFqns, declToFile, model.Bindings);
 
         // ---- Lifecycle state enum (FR-424).
         string stateEnumBlock = LifecycleStateRenderer.Render(entity, cfg, tableName);
@@ -78,7 +78,7 @@ internal static class EntityTableRenderer
         {
             var folded = AnnotationFolder.Fold(p.Annotations, p.Name, key.Fqn, diags);
             string colName = folded.OverrideColumnName ?? Identifier.ToSnakeCase(p.Name);
-            string colType = TypeMapper.MapType(p.Type, cfg, multiVersionFqns, declToFile);
+            string colType = TypeMapper.MapType(p.Type, cfg, multiVersionFqns, declToFile, model.Bindings);
             var line = new StringBuilder();
             line.Append(colName).Append(' ').Append(colType);
             if (!TypeMapper.IsOptional(p.Type)) line.Append(" NOT NULL");
@@ -119,7 +119,7 @@ internal static class EntityTableRenderer
             }
             else
             {
-                string targetTable = TypeMapper.ResolveFkTargetTable(r, key, declToFile, multiVersionFqns, model);
+                string targetTable = TypeMapper.ResolveFkTargetTable(r, multiVersionFqns, model);
                 string targetIdCol = "id"; // documented norm: identity field is `id` of type UUID.
                 string fkName = "fk_" + tableName + "_" + rc.ColumnName;
                 string fkInner =

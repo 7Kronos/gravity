@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json.Nodes;
 using Gravity.Dsl.Ast;
 using Gravity.Dsl.Compiler.Resolution;
@@ -177,9 +178,31 @@ internal static class TypeMapper
         ResolvedModel model,
         IReadOnlySet<string> multiVersionFqns)
     {
+        return MapNamedType(named, model.Bindings.TargetOf(named), referrerNamespace, model, multiVersionFqns);
+    }
+
+    /// <summary>
+    /// The <c>$ref</c> of a reference bound to <paramref name="bound"/>. The binding decides as soon
+    /// as a declaration of that name has several versions; a model without any keeps the name lookup
+    /// it always had.
+    /// </summary>
+    public static JsonObject MapNamedType(
+        NamedTypeRef named,
+        DeclKey? bound,
+        string? referrerNamespace,
+        ResolvedModel model,
+        IReadOnlySet<string> multiVersionFqns)
+    {
         var (targetNamespace, targetName) = ResolveTarget(named, referrerNamespace, model);
+        int? version = named.Version;
+        if (bound is { } key && multiVersionFqns.Any(f => f == named.Name || f.EndsWith("." + named.Name, StringComparison.Ordinal)))
+        {
+            int dot = key.Fqn.LastIndexOf('.');
+            (targetNamespace, targetName) = (dot < 0 ? string.Empty : key.Fqn[..dot], key.Fqn[(dot + 1)..]);
+            version = key.Version;
+        }
         string fqn = string.IsNullOrEmpty(targetNamespace) ? targetName : targetNamespace + "." + targetName;
-        string fileName = multiVersionFqns.Contains(fqn) && named.Version is int v
+        string fileName = multiVersionFqns.Contains(fqn) && version is int v
             ? targetName + ".v" + v.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".json"
             : targetName + ".json";
         string refPath = string.Equals(targetNamespace ?? string.Empty, referrerNamespace ?? string.Empty, StringComparison.Ordinal)

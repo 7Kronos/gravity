@@ -11,10 +11,12 @@ It produces two coordinated artifact sets per `.gravity` source:
   Every block is wrapped in the appropriate idempotency envelope so re-applying
   the script is a no-op.
 - **`migrations/`** — a per-entity-version migration ledger: `V1__<Entity>.sql`
-  is the baseline `CREATE TABLE`; `V2__<Entity>.sql`, `V3__<Entity>.sql`, … are
-  forward-only `ALTER TABLE ADD COLUMN IF NOT EXISTS` / `ALTER TYPE ADD VALUE
-  IF NOT EXISTS` diffs derived from the additive-only evolution the DSL grammar
-  guarantees.
+  creates the objects of major 1, `V2__<Entity>.sql` those of major 2, and so on.
+  Majors live side by side (`invoice_v1`, `invoice_v2`), each foreign key pointing
+  at the major the relation pins. Moving rows from one to the other is not
+  generated: it follows the `migrate` block of the model, parts of which only the
+  application can supply. A minor change alters the major's own `CREATE TABLE`;
+  applying it to a table that already exists is up to you.
 
 Relations emit foreign-key columns: cardinality-one → `<relation>_id UUID
 REFERENCES …` plus a btree index; cardinality-many → `<relation>_ids UUID[]`

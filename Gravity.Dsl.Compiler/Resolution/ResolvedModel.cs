@@ -24,6 +24,24 @@ public sealed record ResolvedModel(
     /// </summary>
     public ImmutableSortedDictionary<string, ImmutableArray<int>> VersionIndex { get; init; }
         = ImmutableSortedDictionary<string, ImmutableArray<int>>.Empty.WithComparers(System.StringComparer.Ordinal);
+
+    /// <summary>What each reference in the source means: the declaration and the major it is bound to.</summary>
+    public ModelBindings Bindings { get; init; } = ModelBindings.Empty;
+
+    /// <summary>
+    /// For every declaration that deprecates an earlier major, the complete conversion in
+    /// both directions: what the <c>migrate</c> block declares and what the compiler derives.
+    /// </summary>
+    public ImmutableSortedDictionary<DeclKey, DeclMigration> Migrations { get; init; }
+        = ImmutableSortedDictionary<DeclKey, DeclMigration>.Empty.WithComparers(DeclKeyComparer.Instance);
+
+    /// <summary>
+    /// The accepted contract of every major of every entity: its minor, its pinned closure and
+    /// the minor at which each enum value appeared. Filled from the lock file, so it is
+    /// complete whenever an emitter runs in a build, and empty on a model resolved without one.
+    /// </summary>
+    public ImmutableSortedDictionary<DeclKey, EntityContract> Contracts { get; init; }
+        = ImmutableSortedDictionary<DeclKey, EntityContract>.Empty.WithComparers(DeclKeyComparer.Instance);
 }
 
 /// <summary>

@@ -50,7 +50,7 @@ public sealed class HookOrderSubcommand : ISubcommand
         Directory.CreateDirectory(consumerDir);
         var registryDir = Path.Combine(consumerDir, "registry");
         Directory.CreateDirectory(registryDir);
-        File.WriteAllText(Path.Combine(registryDir, "Employee.gravity"), Fixtures.MinimalEmployeeGravity);
+        Fixtures.WriteMinimalModel(registryDir);
 
         // Consumer source referencing the generated hr.Employee type — proves
         // GravityDslGenerate must run before CoreCompile.

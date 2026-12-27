@@ -30,6 +30,9 @@ internal static class RuleIds
     /// </summary>
     public const string Parse021 = "PARSE021";
 
+    /// <summary>Emitted when a line of a <c>migrate</c> block is not a legal step (ADR 0001).</summary>
+    public const string Parse022 = "PARSE022";
+
     /// <summary>The compile-time depth cap enforced by the parser.</summary>
     public const int MaxDepth = 256;
 }

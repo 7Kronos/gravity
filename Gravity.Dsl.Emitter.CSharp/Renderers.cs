@@ -20,6 +20,7 @@ internal static class Renderers
     /// </summary>
     public static string RenderValueType(
         ValueTypeDecl vt,
+        TypeNames.Scope names,
         string csharpNamespace,
         bool fileScopedNamespaces)
     {
@@ -28,12 +29,12 @@ internal static class Renderers
         AppendUsings(sb, usings);
         AppendNamespaceOpen(sb, csharpNamespace, fileScopedNamespaces);
         AppendXmlDocFromAnnotations(sb, vt.Annotations);
-        sb.Append("public sealed partial record ").Append(vt.Name).Append('(');
+        sb.Append("public sealed partial record ").Append(names.Own(vt.Name)).Append('(');
         for (int i = 0; i < vt.Fields.Length; i++)
         {
             var f = vt.Fields[i];
             if (i > 0) sb.Append(", ");
-            sb.Append(TypeMapper.Render(f.Type)).Append(' ').Append(Pascal(f.Name));
+            sb.Append(TypeMapper.Render(f.Type, names.Of)).Append(' ').Append(Pascal(f.Name));
         }
         sb.Append(");\n");
         AppendNamespaceClose(sb, fileScopedNamespaces);
@@ -43,13 +44,14 @@ internal static class Renderers
     /// <summary>Render an enum declaration as a plain <c>public enum</c>.</summary>
     public static string RenderEnum(
         EnumDecl en,
+        TypeNames.Scope names,
         string csharpNamespace,
         bool fileScopedNamespaces)
     {
         var sb = new StringBuilder();
         AppendNamespaceOpen(sb, csharpNamespace, fileScopedNamespaces);
         AppendXmlDocFromAnnotations(sb, en.Annotations);
-        sb.Append("public enum ").Append(en.Name).Append("\n{\n");
+        sb.Append("public enum ").Append(names.Own(en.Name)).Append("\n{\n");
         for (int i = 0; i < en.Variants.Length; i++)
         {
             sb.Append("    ").Append(en.Variants[i]);
@@ -64,13 +66,14 @@ internal static class Renderers
     /// <summary>Render the per-entity state enum (<c>&lt;EntityName&gt;State</c>).</summary>
     public static string RenderStateEnum(
         EntityDecl entity,
+        TypeNames.Scope names,
         string csharpNamespace,
         bool fileScopedNamespaces)
     {
         var sb = new StringBuilder();
         AppendNamespaceOpen(sb, csharpNamespace, fileScopedNamespaces);
-        sb.Append("/// <summary>Lifecycle states for <see cref=\"").Append(entity.Name).Append("\"/>.</summary>\n");
-        sb.Append("public enum ").Append(entity.Name).Append("State\n{\n");
+        sb.Append("/// <summary>Lifecycle states for <see cref=\"").Append(names.Own(entity.Name)).Append("\"/>.</summary>\n");
+        sb.Append("public enum ").Append(names.Own(entity.Name + "State")).Append("\n{\n");
         for (int i = 0; i < entity.Lifecycle.States.Length; i++)
         {
             sb.Append("    ").Append(entity.Lifecycle.States[i]);
@@ -88,10 +91,9 @@ internal static class Renderers
     /// </summary>
     public static string RenderEntityRecord(
         EntityDecl entity,
+        TypeNames.Scope names,
         string csharpNamespace,
-        bool fileScopedNamespaces,
-        string? dslNamespace = null,
-        IReadOnlyDictionary<string, string>? identityTypeByFqn = null)
+        bool fileScopedNamespaces)
     {
         var typesUsed = new List<TypeRef> { entity.Identity.Type };
         foreach (var p in entity.Properties) typesUsed.Add(p.Type);
@@ -109,27 +111,27 @@ internal static class Renderers
         foreach (var r in entity.Relations)
         {
             AddUsingForCSharpElement(
-                RelationIdentityType(r, dslNamespace, identityTypeByFqn), usings);
+                names.IdentityOf(r), usings);
         }
 
         var sb = new StringBuilder();
         AppendUsings(sb, usings);
         AppendNamespaceOpen(sb, csharpNamespace, fileScopedNamespaces);
         AppendXmlDocFromAnnotations(sb, entity.Annotations);
-        sb.Append("public sealed record ").Append(entity.Name).Append("(\n");
+        sb.Append("public sealed record ").Append(names.Own(entity.Name)).Append("(\n");
 
         var parts = new List<string>();
-        parts.Add(IndentLine(TypeMapper.Render(entity.Identity.Type) + " " + Pascal(entity.Identity.FieldName)));
+        parts.Add(IndentLine(TypeMapper.Render(entity.Identity.Type, names.Of) + " " + Pascal(entity.Identity.FieldName)));
         foreach (var p in entity.Properties)
         {
-            parts.Add(IndentLine(TypeMapper.Render(p.Type) + " " + Pascal(p.Name)));
+            parts.Add(IndentLine(TypeMapper.Render(p.Type, names.Of) + " " + Pascal(p.Name)));
         }
         foreach (var r in entity.Relations)
         {
-            parts.Add(IndentLine(RelationCSharpType(r, dslNamespace, identityTypeByFqn) + " " + Pascal(r.Name)));
+            parts.Add(IndentLine(RelationCSharpType(r, names.IdentityOf(r)) + " " + Pascal(r.Name)));
         }
         // The current lifecycle state is part of the entity's surface.
-        parts.Add(IndentLine(entity.Name + "State State"));
+        parts.Add(IndentLine(names.Own(entity.Name + "State") + " State"));
 
         for (int i = 0; i < parts.Count; i++)
         {
@@ -145,6 +147,7 @@ internal static class Renderers
     /// <summary>Render one file containing every event record for the entity.</summary>
     public static string RenderEvents(
         EntityDecl entity,
+        TypeNames.Scope names,
         string csharpNamespace,
         bool fileScopedNamespaces)
     {
@@ -158,13 +161,13 @@ internal static class Renderers
         {
             var evt = entity.Events[i];
             if (i > 0) sb.Append('\n');
-            sb.Append("/// <summary>Domain event emitted by <see cref=\"").Append(entity.Name).Append("\"/>.</summary>\n");
-            sb.Append("public sealed record ").Append(evt.Name).Append('(');
+            sb.Append("/// <summary>Domain event emitted by <see cref=\"").Append(names.Own(entity.Name)).Append("\"/>.</summary>\n");
+            sb.Append("public sealed record ").Append(names.Own(evt.Name)).Append('(');
             for (int j = 0; j < evt.Payload.Length; j++)
             {
                 var f = evt.Payload[j];
                 if (j > 0) sb.Append(", ");
-                sb.Append(TypeMapper.Render(f.Type)).Append(' ').Append(Pascal(f.Name));
+                sb.Append(TypeMapper.Render(f.Type, names.Of)).Append(' ').Append(Pascal(f.Name));
             }
             sb.Append(");\n");
         }
@@ -175,6 +178,7 @@ internal static class Renderers
     /// <summary>Render one file containing every command record for the entity.</summary>
     public static string RenderCommands(
         EntityDecl entity,
+        TypeNames.Scope names,
         string csharpNamespace,
         bool fileScopedNamespaces)
     {
@@ -189,19 +193,19 @@ internal static class Renderers
             var cmd = entity.Commands[i];
             if (i > 0) sb.Append('\n');
             sb.Append("/// <summary>\n");
-            sb.Append("/// Command on <see cref=\"").Append(entity.Name).Append("\"/>.\n");
-            sb.Append("/// Returns: ").Append(cmd.ReturnsType).Append('\n');
+            sb.Append("/// Command on <see cref=\"").Append(names.Own(entity.Name)).Append("\"/>.\n");
+            sb.Append("/// Returns: ").Append(names.Answer(cmd)).Append('\n');
             if (cmd.SideEffectEvent is not null)
             {
-                sb.Append("/// Side effect: ").Append(cmd.SideEffectEvent).Append('\n');
+                sb.Append("/// Side effect: ").Append(names.Own(cmd.SideEffectEvent)).Append('\n');
             }
             sb.Append("/// </summary>\n");
-            sb.Append("public sealed record ").Append(cmd.Name).Append('(');
+            sb.Append("public sealed record ").Append(names.Own(cmd.Name)).Append('(');
             for (int j = 0; j < cmd.Arguments.Length; j++)
             {
                 var f = cmd.Arguments[j];
                 if (j > 0) sb.Append(", ");
-                sb.Append(TypeMapper.Render(f.Type)).Append(' ').Append(Pascal(f.Name));
+                sb.Append(TypeMapper.Render(f.Type, names.Of)).Append(' ').Append(Pascal(f.Name));
             }
             sb.Append(");\n");
         }
@@ -216,72 +220,14 @@ internal static class Renderers
     /// Cardinality-many surfaces <c>ImmutableArray&lt;T&gt;</c>; cardinality-one is
     /// nullable when optional.
     /// </summary>
-    private static string RelationCSharpType(
-        RelationDecl r,
-        string? referrerNamespace,
-        IReadOnlyDictionary<string, string>? identityTypeByFqn)
+    private static string RelationCSharpType(RelationDecl r, string idType)
     {
-        var idType = RelationIdentityType(r, referrerNamespace, identityTypeByFqn);
         if (r.Cardinality == Cardinality.Many)
         {
             return "ImmutableArray<" + idType + ">";
         }
         // Cardinality one. Optional → nullable.
         return r.IsOptional ? idType + "?" : idType;
-    }
-
-    /// <summary>
-    /// Resolve the element C# type for a relation FK: the TARGET entity's identity
-    /// C# type. Falls back to <c>Guid</c> when the target cannot be resolved (which
-    /// should not happen for a model that passed resolution) so emission never crashes.
-    /// </summary>
-    private static string RelationIdentityType(
-        RelationDecl r,
-        string? referrerNamespace,
-        IReadOnlyDictionary<string, string>? identityTypeByFqn)
-    {
-        if (identityTypeByFqn is not null)
-        {
-            var fqn = ResolveTargetFqn(r.TargetEntity, referrerNamespace, identityTypeByFqn.Keys);
-            if (fqn is not null && identityTypeByFqn.TryGetValue(fqn, out var idType))
-            {
-                return idType;
-            }
-        }
-        return "Guid";
-    }
-
-    /// <summary>
-    /// Best-effort simple-name → FQN resolution against the known entity FQNs.
-    /// Prefers a target in the referrer's own namespace; otherwise returns the
-    /// lexicographically-first FQN with the matching simple name. The resolver
-    /// upstream already gates references — this only re-derives the FQN the
-    /// emitter needs to look up the target identity type.
-    /// </summary>
-    private static string? ResolveTargetFqn(
-        string simpleName,
-        string? referrerNamespace,
-        IEnumerable<string> candidateFqns)
-    {
-        string? sameNsMatch = null;
-        string? anyMatch = null;
-        foreach (var key in candidateFqns)
-        {
-            int lastDot = key.LastIndexOf('.');
-            string simple = lastDot < 0 ? key : key.Substring(lastDot + 1);
-            if (!string.Equals(simple, simpleName, StringComparison.Ordinal)) continue;
-            string ns = lastDot < 0 ? string.Empty : key.Substring(0, lastDot);
-            if (referrerNamespace != null && string.Equals(ns, referrerNamespace, StringComparison.Ordinal))
-            {
-                sameNsMatch = key;
-                break;
-            }
-            if (anyMatch == null || string.CompareOrdinal(key, anyMatch) < 0)
-            {
-                anyMatch = key;
-            }
-        }
-        return sameNsMatch ?? anyMatch;
     }
 
     /// <summary>

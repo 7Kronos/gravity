@@ -10,4 +10,12 @@ namespace Gravity.Dsl.Ast;
 public sealed record LifecycleDecl(
     ImmutableArray<string> States,
     ImmutableArray<TransitionDecl> Transitions,
-    SourceSpan Span);
+    SourceSpan Span)
+{
+    /// <summary>
+    /// Added state to the existing state handed to a reader that does not know it.
+    /// Every target emits states as an enum, so they follow the rule of enum variants (ADR 0001).
+    /// </summary>
+    public ImmutableSortedDictionary<string, string> StateFallbacks { get; init; }
+        = ImmutableSortedDictionary.Create<string, string>(System.StringComparer.Ordinal);
+}

@@ -11,6 +11,6 @@ namespace Gravity.Dsl.Ast;
 /// </remarks>
 public static class AstVersion
 {
-    /// <summary>Current AST contract version. Phase 0–3 shipped 1.0.0; Phase 8 shipped 1.1.0; ADR 0002 ships 1.2.0.</summary>
-    public const string Value = "1.2.0";
+    /// <summary>Current AST contract version. Phase 0–3 shipped 1.0.0; Phase 8 shipped 1.1.0; ADR 0002 shipped 1.2.0; ADR 0001 ships 1.3.0.</summary>
+    public const string Value = "1.3.0";
 }

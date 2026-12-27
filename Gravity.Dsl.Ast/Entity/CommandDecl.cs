@@ -14,4 +14,8 @@ public sealed record CommandDecl(
     string ReturnsType,
     string? SideEffectEvent,
     ImmutableArray<AnnotationDecl> Annotations,
-    SourceSpan Span);
+    SourceSpan Span)
+{
+    /// <summary>The major named by <c>returns Type@N</c>; <c>null</c> when the type has a single version.</summary>
+    public int? ReturnsVersion { get; init; }
+}

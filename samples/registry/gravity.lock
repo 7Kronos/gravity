@@ -1,0 +1,308 @@
+// The accepted contract of every entity of this model. Written by gravc, reviewed like code.
+// `gravc lock accept` records a change, `gravc lock ship` freezes what a release carries.
+lock format 1;
+
+contract hr.Employee 1.0 unshipped {
+    entity hr.Employee version 1 {
+        identity id: UUID;
+
+        properties {
+            first_name: String;
+            last_name: String;
+            email: String;
+            hire_date: Date;
+            contract_type: hr.ContractType@1;
+            contact: hr.ContactInfo@1?;
+            external_ids: Map<String, String>;
+        }
+
+        lifecycle {
+            states {
+                Onboarding, Active, OnLeave, Terminated;
+            }
+            transitions {
+                Onboarding -> Active on Activated;
+                Active -> OnLeave on LeaveStarted;
+                OnLeave -> Active on Returned;
+                Active -> Terminated on Terminated;
+                OnLeave -> Terminated on Terminated;
+            }
+        }
+
+        events {
+            Activated {
+                activated_at: DateTime;
+            };
+            LeaveStarted {
+                started_at: DateTime;
+                reason: String?;
+            };
+            Returned {
+                returned_at: DateTime;
+            };
+            Terminated {
+                terminated_at: DateTime;
+                reason: String;
+            };
+        }
+
+        commands {
+            Onboard(first_name: String, last_name: String, email: String, hire_date: Date, contract_type: hr.ContractType@1)
+                returns hr.OnboardResult@1
+                with side_effect Activated;
+            Activate()
+                returns hr.ActivationResult@1
+                with side_effect Activated;
+            GoOnLeave(reason: String?)
+                returns hr.LeaveResult@1
+                with side_effect LeaveStarted;
+            Return()
+                returns hr.ReturnResult@1
+                with side_effect Returned;
+            Terminate(reason: String)
+                returns hr.TerminationResult@1
+                with side_effect Terminated;
+        }
+    }
+
+    type hr.ActivationResult version 1 {
+        ok: Boolean;
+        message: String?;
+    }
+
+    type hr.ContactInfo version 1 {
+        email: String;
+        phone: String?;
+        preferred: hr.ContactMethod@1;
+    }
+
+    enum hr.ContactMethod version 1 {
+        Email,
+        Phone,
+        None
+    }
+
+    enum hr.ContractType version 1 {
+        CDI,
+        CDD,
+        Freelance,
+        Intern,
+        Apprentice
+    }
+
+    type hr.LeaveResult version 1 {
+        ok: Boolean;
+        message: String?;
+    }
+
+    type hr.OnboardResult version 1 {
+        ok: Boolean;
+        message: String?;
+    }
+
+    type hr.ReturnResult version 1 {
+        ok: Boolean;
+        message: String?;
+    }
+
+    type hr.TerminationResult version 1 {
+        ok: Boolean;
+        message: String?;
+    }
+}
+
+contract hr.Project 1.0 unshipped {
+    entity hr.Project version 1 {
+        identity id: UUID;
+
+        relations {
+            lead: hr.Employee@1 cardinality one;
+        }
+
+        properties {
+            name: String;
+            code: String;
+            start_date: Date;
+            target_end_date: Date?;
+        }
+
+        lifecycle {
+            states {
+                Planned, Active, OnHold, Completed, Cancelled;
+            }
+            transitions {
+                Planned -> Active on Started;
+                Active -> OnHold on Held;
+                OnHold -> Active on Resumed;
+                Active -> Completed on Completed;
+                Active -> Cancelled on Cancelled;
+                Planned -> Cancelled on Cancelled;
+                OnHold -> Cancelled on Cancelled;
+            }
+        }
+
+        events {
+            Started {
+                started_at: DateTime;
+            };
+            Held {
+                held_at: DateTime;
+                reason: String?;
+            };
+            Resumed {
+                resumed_at: DateTime;
+            };
+            Completed {
+                completed_at: DateTime;
+            };
+            Cancelled {
+                cancelled_at: DateTime;
+                reason: String;
+            };
+        }
+
+        commands {
+            Plan(name: String, code: String, start_date: Date, target_end_date: Date?, lead_id: UUID)
+                returns hr.PlanResult@1
+                with side_effect Started;
+            Start()
+                returns hr.StartResult@1
+                with side_effect Started;
+            Hold(reason: String?)
+                returns hr.HoldResult@1
+                with side_effect Held;
+            Resume()
+                returns hr.ResumeResult@1
+                with side_effect Resumed;
+            Complete()
+                returns hr.CompleteResult@1
+                with side_effect Completed;
+            Cancel(reason: String)
+                returns hr.CancelResult@1
+                with side_effect Cancelled;
+        }
+    }
+
+    type hr.CancelResult version 1 {
+        ok: Boolean;
+        message: String?;
+    }
+
+    type hr.CompleteResult version 1 {
+        ok: Boolean;
+        message: String?;
+    }
+
+    entity hr.Employee version 1 {
+        identity id: UUID;
+    }
+
+    type hr.HoldResult version 1 {
+        ok: Boolean;
+        message: String?;
+    }
+
+    type hr.PlanResult version 1 {
+        ok: Boolean;
+        message: String?;
+    }
+
+    type hr.ResumeResult version 1 {
+        ok: Boolean;
+        message: String?;
+    }
+
+    type hr.StartResult version 1 {
+        ok: Boolean;
+        message: String?;
+    }
+}
+
+contract hr.TimeEntry 1.0 unshipped {
+    entity hr.TimeEntry version 1 {
+        identity id: UUID;
+
+        relations {
+            employee: hr.Employee@1 cardinality one;
+            project: hr.Project@1 cardinality one;
+            submitter: hr.Employee@1 cardinality one semantic submitted_by;
+            approver: hr.Employee@1? cardinality one semantic approved_by;
+        }
+
+        properties {
+            date: Date;
+            hours: Decimal;
+            billable: Boolean;
+            description: String?;
+            rejection_reason: String?;
+        }
+
+        lifecycle {
+            states {
+                Draft, Submitted, Approved, Rejected, Reopened;
+            }
+            transitions {
+                Draft -> Submitted on Submitted;
+                Submitted -> Approved on Approved;
+                Submitted -> Rejected on Rejected;
+                Rejected -> Draft on Resubmitted;
+                Approved -> Reopened on Reopened;
+                Reopened -> Submitted on Submitted;
+            }
+        }
+
+        events {
+            Submitted {
+                submitted_at: DateTime;
+            };
+            Approved {
+                approver_id: UUID;
+                approved_at: DateTime;
+            };
+            Rejected {
+                approver_id: UUID;
+                reason: String;
+            };
+            Resubmitted {};
+            Reopened {
+                reopener_id: UUID;
+                reason: String;
+            };
+        }
+
+        commands {
+            Submit()
+                returns hr.SubmissionResult@1
+                with side_effect Submitted;
+            Approve(approver_id: UUID)
+                returns hr.ApprovalResult@1
+                with side_effect Approved;
+            Reject(approver_id: UUID, reason: String)
+                returns hr.RejectionResult@1
+                with side_effect Rejected;
+        }
+    }
+
+    type hr.ApprovalResult version 1 {
+        ok: Boolean;
+        message: String?;
+    }
+
+    entity hr.Employee version 1 {
+        identity id: UUID;
+    }
+
+    entity hr.Project version 1 {
+        identity id: UUID;
+    }
+
+    type hr.RejectionResult version 1 {
+        ok: Boolean;
+        message: String?;
+    }
+
+    type hr.SubmissionResult version 1 {
+        ok: Boolean;
+        message: String?;
+    }
+}

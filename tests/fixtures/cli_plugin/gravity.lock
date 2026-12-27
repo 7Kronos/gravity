@@ -1,0 +1,13 @@
+// The accepted contract of every entity of this model. Written by gravc, reviewed like code.
+// `gravc lock accept` records a change, `gravc lock ship` freezes what a release carries.
+lock format 1;
+
+contract people.Person 1.0 unshipped {
+    entity people.Person version 1 {
+        identity id: UUID;
+
+        properties {
+            name: String;
+        }
+    }
+}

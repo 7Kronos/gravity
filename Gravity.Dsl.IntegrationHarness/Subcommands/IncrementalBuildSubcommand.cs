@@ -8,7 +8,9 @@ namespace Gravity.Dsl.IntegrationHarness.Subcommands;
 /// AC-9.15: two back-to-back <c>dotnet build</c> invocations against an
 /// unchanged consumer fixture. The first must execute <c>GravityDslGenTask</c>;
 /// the second must skip it via MSBuild's Inputs/Outputs short-circuit (FR-3014).
-/// A third build after a deterministic source-file touch must re-run the task.
+/// A third build after a deterministic source-file touch must re-run the task. A stamp newer
+/// than every source must not hide a lock that no longer covers them: deleting the lock, then
+/// the source, fails the build.
 /// </summary>
 public sealed class IncrementalBuildSubcommand : ISubcommand
 {
@@ -52,7 +54,7 @@ public sealed class IncrementalBuildSubcommand : ISubcommand
         var registryDir = Path.Combine(consumerDir, "registry");
         Directory.CreateDirectory(registryDir);
         var gravitySource = Path.Combine(registryDir, "Employee.gravity");
-        File.WriteAllText(gravitySource, Fixtures.MinimalEmployeeGravity);
+        Fixtures.WriteMinimalModel(registryDir);
 
         var nugetCacheDir = Path.Combine(scratchDir, ".nuget-cache");
         var csproj = ConsumerCsproj.Write(consumerDir, string.Empty, nugetCacheDir, packageVersion, localFeed);
@@ -117,7 +119,28 @@ public sealed class IncrementalBuildSubcommand : ISubcommand
                 "AC-9.15: third build (after touch) did not re-run GravityDslGenTask",
                 consumerDir);
 
+        // Sub-step 4: neither removal changes a source timestamp, both must be noticed.
+        var lockFile = Path.Combine(registryDir, "gravity.lock");
+        File.Delete(lockFile);
+        if (Refuses("LOCK001", "deleted lock") is { } unlocked) return unlocked;
+        File.WriteAllText(lockFile, Fixtures.MinimalEmployeeLock);
+        File.Move(gravitySource, gravitySource + ".removed");
+        if (Refuses("LOCK007", "removed sources") is { } emptied) return emptied;
+        File.WriteAllText(Path.Combine(registryDir, "Other.gravity"), "namespace hr;\n");
+        if (Refuses("LOCK007", "removed entity") is { } gone) return gone;
+
         log.WriteToFile("[IncrementalBuild] PASS");
         return SubcommandResult.Pass();
+
+        SubcommandResult? Refuses(string rule, string what)
+        {
+            var (exit, stdout, stderr) = ProcessRunner.RunDotnetCapture(
+                "build \"" + csproj + "\" -c Debug --nologo", consumerDir);
+            log.WriteToFile("build with " + what + " exit=" + exit + "\n" + stdout + "\n" + stderr);
+            return exit != 0 && stdout.Contains(rule, StringComparison.Ordinal)
+                ? null
+                : SubcommandResult.Fail(HarnessRuleIds.Harn008,
+                    "AC-9.15: build with " + what + " did not fail with " + rule, consumerDir);
+        }
     }
 }

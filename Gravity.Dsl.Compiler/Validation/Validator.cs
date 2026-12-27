@@ -10,7 +10,8 @@ namespace Gravity.Dsl.Compiler.Validation;
 /// <summary>
 /// Runs semantic validation rules on a <see cref="ResolvedModel"/>. Rule set
 /// implemented: Phase 0–3 (<c>VAL001..VAL006, VAL009, VAL010</c>) plus the Phase 8
-/// breaking-change pass (<c>VAL020..VAL030</c>). <c>VAL007</c> (annotation
+/// breaking-change pass (<c>VAL020..VAL030</c>) and the versioning rules of ADR 0001
+/// (<c>VAL032..VAL039</c>). <c>VAL007</c> (annotation
 /// namespace claimed by two emitters) is enforced by the emitter host.
 /// </summary>
 public static class Validator
@@ -52,11 +53,13 @@ public static class Validator
                     ValidateAnnotations(en.Annotations, claimed, diagnostics);
                     break;
             }
-            if (decl is EntityDecl ent && ent.Deprecates is { } dep)
+            if (decl.DeprecatesClause() is { UntilIso8601: { } until } dep)
             {
-                ValidateDeprecatesDate(dep, diagnostics);
+                ValidateDeprecatesDate(until, dep, diagnostics);
             }
         }
+
+        ValueRules.Validate(model, diagnostics);
 
         // Phase 8 breaking-change pass (VAL020..VAL030). The pass returns its
         // diagnostics in FR-160 order; we append them after the Phase 0–3 block
@@ -216,9 +219,8 @@ public static class Validator
         }
     }
 
-    private static void ValidateDeprecatesDate(DeprecatesClause dep, List<Diagnostic> diagnostics)
+    private static void ValidateDeprecatesDate(string s, DeprecatesClause dep, List<Diagnostic> diagnostics)
     {
-        var s = dep.UntilIso8601;
         bool wellFormed = s.Length == 10
             && s[4] == '-' && s[7] == '-'
             && IsAsciiDigit(s[0]) && IsAsciiDigit(s[1]) && IsAsciiDigit(s[2]) && IsAsciiDigit(s[3])

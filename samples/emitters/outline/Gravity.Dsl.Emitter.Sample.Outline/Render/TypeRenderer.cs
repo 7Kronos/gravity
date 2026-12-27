@@ -25,11 +25,7 @@ internal static class TypeRenderer
                 if (p.IsArray) sb.Append("[]");
                 break;
             case NamedTypeRef n:
-                sb.Append(n.Name);
-                if (n.Version is { } v)
-                {
-                    sb.Append('@').Append(v.ToString(CultureInfo.InvariantCulture));
-                }
+                sb.Append(Pin(n.Name, n.Version));
                 if (n.IsOptional) sb.Append('?');
                 if (n.IsArray) sb.Append("[]");
                 break;
@@ -48,6 +44,10 @@ internal static class TypeRenderer
         }
         return sb.ToString();
     }
+
+    /// <summary>A name with the major its reference pins, as written in the source.</summary>
+    public static string Pin(string name, int? version) =>
+        version is { } v ? name + "@" + v.ToString(CultureInfo.InvariantCulture) : name;
 
     private static string PrimitiveName(PrimitiveKind kind) => kind switch
     {

@@ -117,11 +117,16 @@ internal static class Lexer
                 continue;
             }
 
-            // Numeric literal (integer or decimal). No sign here; '-' is not legal in any
-            // FR-004 context except inside an arrow '->' which is handled below.
-            if (IsDigit(c))
+            // Numeric literal (integer or decimal), with an optional leading '-' that must
+            // touch the first digit. The arrow '->' is handled below.
+            if (IsDigit(c) || (c == '-' && index + 1 < length && IsDigit(source[index + 1])))
             {
                 int begin = index;
+                if (c == '-')
+                {
+                    index++;
+                    column++;
+                }
                 while (index < length && IsDigit(source[index]))
                 {
                     index++;
@@ -240,6 +245,7 @@ internal static class Lexer
                 '.' => TokenKind.Dot,
                 '<' => TokenKind.LAngle,
                 '>' => TokenKind.RAngle,
+                '=' => TokenKind.Equals,
                 _ => null
             };
             if (punct is { } kindPunct)

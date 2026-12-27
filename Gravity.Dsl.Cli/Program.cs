@@ -7,8 +7,9 @@ using System.Threading.Tasks;
 namespace Gravity.Dsl.Cli;
 
 /// <summary>
-/// <c>gravc</c> CLI entry point. Two commands: <c>check</c> (parse + resolve +
-/// validate) and <c>gen</c> (check + emit). Both stream diagnostics in the
+/// <c>gravc</c> CLI entry point. <c>check</c> (parse + resolve + validate + compare
+/// with the lock), <c>gen</c> (check + emit), and <c>lock</c> (the only verbs that write
+/// the lock file). All stream diagnostics in the
 /// canonical <c>path:line:col: severity ruleId: message</c> format and exit
 /// non-zero on any error diagnostic. CultureInfo is pinned to invariant on the
 /// current thread for determinism.
@@ -32,6 +33,7 @@ internal static class Program
             {
                 "check" => await RunCheck(args).ConfigureAwait(false),
                 "gen" => await RunGen(args).ConfigureAwait(false),
+                "lock" => RunLock(args),
                 "--help" or "-h" or "help" => UsageExit(0),
                 _ => UsageExit(1, "unknown command '" + args[0] + "'"),
             };
@@ -49,7 +51,7 @@ internal static class Program
         if (parsed is null) return 1;
         if (!TryResolveAsOf(parsed.AsOfRaw, out var asOf)) return 1;
         if (!TryExpandPlugins(parsed.Plugins, out var pluginAssemblies)) return 1;
-        var result = await CompilerPipeline.Check(parsed.Input, asOf, parsed.Emitters, pluginAssemblies).ConfigureAwait(false);
+        var result = await CompilerPipeline.Check(parsed.Input, asOf, parsed.Emitters, pluginAssemblies, parsed.Lock).ConfigureAwait(false);
         PrintDiagnostics(result.Diagnostics);
         return result.Success ? 0 : 1;
     }
@@ -65,8 +67,45 @@ internal static class Program
         }
         if (!TryResolveAsOf(parsed.AsOfRaw, out var asOf)) return 1;
         if (!TryExpandPlugins(parsed.Plugins, out var pluginAssemblies)) return 1;
-        var result = await CompilerPipeline.Gen(parsed.Input, parsed.Output!, asOf, parsed.Emitters, pluginAssemblies).ConfigureAwait(false);
+        var result = await CompilerPipeline.Gen(parsed.Input, parsed.Output!, asOf, parsed.Emitters, pluginAssemblies, parsed.Lock).ConfigureAwait(false);
         PrintDiagnostics(result.Diagnostics);
+        return result.Success ? 0 : 1;
+    }
+
+    /// <summary><c>gravc lock create|accept|ship|retire</c>.</summary>
+    private static int RunLock(string[] args)
+    {
+        if (args.Length < 2 || !LockCommands.Verbs.Contains(args[1]))
+        {
+            return UsageExit(1, "lock requires one of: " + string.Join(", ", LockCommands.Verbs));
+        }
+        string? input = null, lockFile = null, entity = null;
+        for (int i = 2; i < args.Length; i++)
+        {
+            string name = args[i];
+            if (name is not ("--input" or "--lock" or "--entity"))
+            {
+                Console.Error.WriteLine("gravc: unknown argument '" + name + "'");
+                return 1;
+            }
+            if (++i >= args.Length) { Console.Error.WriteLine("gravc: " + name + " requires a value"); return 1; }
+            if (name == "--input") input = args[i];
+            else if (name == "--lock") lockFile = args[i];
+            else entity = args[i];
+        }
+        if (input is null)
+        {
+            Console.Error.WriteLine("gravc: --input <dir> is required");
+            return 1;
+        }
+        if ((args[1] == "retire") != (entity is not null))
+        {
+            Console.Error.WriteLine("gravc: --entity <Name@major> is required by 'lock retire' and taken by it only");
+            return 1;
+        }
+        var result = LockCommands.Run(args[1], input, lockFile, entity);
+        PrintDiagnostics(result.Diagnostics);
+        foreach (var note in result.Notes) Console.Out.WriteLine(note);
         return result.Success ? 0 : 1;
     }
 
@@ -145,6 +184,7 @@ internal static class Program
         string? input = null;
         string? output = null;
         string? asOfRaw = null;
+        string? lockFile = null;
         var emitters = new List<string>();
         var plugins = new List<string>();
         for (int i = 1; i < args.Length; i++)
@@ -172,6 +212,10 @@ internal static class Program
                     if (++i >= args.Length) { Console.Error.WriteLine("gravc: --as-of requires a value"); return null; }
                     asOfRaw = args[i];
                     break;
+                case "--lock":
+                    if (++i >= args.Length) { Console.Error.WriteLine("gravc: --lock requires a value"); return null; }
+                    lockFile = args[i];
+                    break;
                 default:
                     Console.Error.WriteLine("gravc: unknown argument '" + args[i] + "'");
                     return null;
@@ -182,7 +226,7 @@ internal static class Program
             Console.Error.WriteLine("gravc: --input <dir> is required");
             return null;
         }
-        return new ParsedArgs(input, output, emitters, plugins, asOfRaw);
+        return new ParsedArgs(input, output, emitters, plugins, asOfRaw, lockFile);
     }
 
     private static int UsageExit(int code, string? message = null)
@@ -195,12 +239,18 @@ internal static class Program
     private static void PrintUsage()
     {
         Console.Error.WriteLine("usage: gravc <command> [options]");
-        Console.Error.WriteLine("  gravc check --input <dir> [--plugin <path>]* [--as-of YYYY-MM-DD]");
-        Console.Error.WriteLine("  gravc gen --input <dir> --output <dir> [--emitter <name>]* [--plugin <path>]* [--as-of YYYY-MM-DD]");
+        Console.Error.WriteLine("  gravc check --input <dir> [--plugin <path>]* [--as-of YYYY-MM-DD] [--lock <file>]");
+        Console.Error.WriteLine("  gravc gen --input <dir> --output <dir> [--emitter <name>]* [--plugin <path>]* [--as-of YYYY-MM-DD] [--lock <file>]");
+        Console.Error.WriteLine("  gravc lock create --input <dir> [--lock <file>]   accept the current shapes as unshipped");
+        Console.Error.WriteLine("  gravc lock accept --input <dir> [--lock <file>]   accept the changes made since");
+        Console.Error.WriteLine("  gravc lock ship   --input <dir> [--lock <file>]   freeze every accepted version");
+        Console.Error.WriteLine("  gravc lock retire --input <dir> --entity <Name@major> [--lock <file>]");
+        Console.Error.WriteLine("                                                    forget a shipped version removed from the source");
         Console.Error.WriteLine();
         Console.Error.WriteLine("  --plugin <path>  Additional emitter assembly (DLL) or directory containing");
         Console.Error.WriteLine("                   *.dll emitter assemblies. May be repeated.");
+        Console.Error.WriteLine("  --lock <file>    Lock file of the model; gravity.lock in the input directory by default.");
     }
 
-    private sealed record ParsedArgs(string Input, string? Output, List<string> Emitters, List<string> Plugins, string? AsOfRaw);
+    private sealed record ParsedArgs(string Input, string? Output, List<string> Emitters, List<string> Plugins, string? AsOfRaw, string? Lock);
 }

@@ -27,22 +27,25 @@ events     commands returns  with     side_effect  cardinality  semantic
 
 Plus the two boolean literals used only in annotation values: `true`, `false`.
 
+> `migrate`, `fallback`, `rename`, `to`, `add`, `remove`, `change`, `by`, `hand`,
+> `up`, `down` and the member kinds in a `migrate` step are words only where the
+> grammar expects them. They stay usable as names everywhere.
+
 > `cardinality`'s argument (`one`/`many`) and a relation's `semantic` name are
 > ordinary identifiers, not keywords — they are validated by the parser, not the
 > lexer.
 
 ### Literals
 
-- **Integer**: one or more digits `[0-9]+`. No sign. (A leading `-` only ever
-  appears as part of the `->` arrow.)
-- **Decimal**: `[0-9]+ '.' [0-9]+` — digits required on **both** sides of the dot.
+- **Integer**: `'-'? [0-9]+`. A version is never negative.
+- **Decimal**: `'-'? [0-9]+ '.' [0-9]+` — digits required on **both** sides of the dot.
 - **String**: `"..."`. Supported escapes: `\"`, `\\`, `\n`, `\t`, `\r`. Any other
   escape is `LEX002`. Strings do not span lines (newline → unterminated, `LEX001`).
 
 ### Punctuation / operators
 
 ```
-{  }  (  )  [  ]   ;  ,  :  ?   ->   @  .
+{  }  (  )  [  ]   ;  ,  :  ?   ->   @  .  =
 ```
 
 `->` is the only two-character token.
@@ -63,32 +66,40 @@ Import       = 'import' STRING ';' ;
 TopLevelDecl = Annotation* ( EntityDecl | ValueTypeDecl | EnumDecl ) ;
 
 (* ---------- value type & enum ---------- *)
-ValueTypeDecl = 'type' IDENT ( 'version' INT )? '{' Field* '}' ;
-EnumDecl      = 'enum' IDENT ( 'version' INT )?
-                '{' ( IDENT ( ',' IDENT )* ','? )? '}' ;
+ValueTypeDecl = 'type' IDENT ( 'version' INT )? Deprecates?
+                '{' Field* Migrate? '}' ;
+EnumDecl      = 'enum' IDENT ( 'version' INT )? Deprecates?
+                '{' Values? Migrate? '}' ;
+Values        = Value ( ',' Value )* ','? ;
+Value         = IDENT ( 'fallback' IDENT )? ;
 
-Field         = IDENT ':' TypeRef ';' ;
+Field         = IDENT ':' TypeRef Default? ';' ;
+Default       = '=' Literal ;
+Literal       = STRING | INT | DECIMAL | 'true' | 'false'
+              | IDENT                             (* enum value *)
+              | 'null' | '[' ']' | '{' '}' ;
 
 (* ---------- entity ---------- *)
-EntityDecl   = 'entity' IDENT 'version' INT Deprecates?
+EntityDecl   = 'entity' IDENT 'version' INT ( '.' INT )? Deprecates?
                '{' EntitySection* '}' ;          (* identity section REQUIRED *)
-Deprecates   = 'deprecates' 'version' INT 'until' STRING ;
+Deprecates   = 'deprecates' 'version' INT ( 'until' STRING )? ;
 
 EntitySection = Identity | Relations | Properties
-              | Lifecycle | Events | Commands ;   (* each at most once *)
+              | Lifecycle | Events | Commands
+              | Migrate ;                         (* each at most once *)
 
 Identity     = 'identity' IDENT ':' TypeRef ';' ;
 
 Relations    = 'relations' '{' Relation* '}' ;
-Relation     = Annotation* IDENT ':' IDENT '?'?
+Relation     = Annotation* IDENT ':' IDENT VersionSuffix? '?'?
                'cardinality' ('one'|'many')
-               ( 'semantic' IDENT )? ';' ;        (* no @N, no [] on target *)
+               ( 'semantic' IDENT )? ';' ;        (* no [] on target *)
 
 Properties   = 'properties' '{' Property* '}' ;
-Property     = IDENT ':' TypeRef Annotation* ';' ;
+Property     = IDENT ':' TypeRef Default? Annotation* ';' ;
 
 Lifecycle    = 'lifecycle' '{' ( States | Transitions )* '}' ;
-States       = 'states' '{' ( IDENT ( ',' IDENT )* ','? )? ';'? '}' ;
+States       = 'states' '{' Values? ';'? '}' ;
 Transitions  = 'transitions' '{' Transition* '}' ;
 Transition   = IDENT '->' IDENT 'on' IDENT ';' ;
 
@@ -97,9 +108,22 @@ Event        = IDENT '{' Field* '}' ';' ;          (* note trailing ';' *)
 
 Commands     = 'commands' '{' Command* '}' ;
 Command      = IDENT '(' ( Arg ( ',' Arg )* )? ')'
-               'returns' IDENT                      (* bare name, no @N *)
+               'returns' IDENT VersionSuffix?
                ( 'with' 'side_effect' IDENT )? ';' ;
-Arg          = IDENT ':' TypeRef ;                  (* no trailing ';' *)
+Arg          = IDENT ':' TypeRef Default? ;         (* no trailing ';' *)
+
+(* ---------- migrate: from the major named in 'deprecates' to this one ---------- *)
+Migrate      = 'migrate' '{' Step* '}' ;
+Step         = 'rename' Kind? IDENT 'to' IDENT ByHand? ( ';' | '{' Step* '}' )
+             | 'add'    Kind? IDENT ( '=' Literal | 'by' 'hand' ) ';'
+             | 'remove' Kind? IDENT ( '=' Literal | 'by' 'hand' ) ';'
+             | 'remove' ( 'event' | 'command' ) IDENT ';'
+             | 'change' Kind? IDENT ByHand? ';'
+             | 'change' 'returns' ByHand ';'      (* in a command *)
+             | 'change' 'side_effect' ';'         (* in a command *)
+             | ( 'event' | 'command' ) IDENT '{' Step* '}' ;
+Kind         = 'relation' | 'state' | 'event' | 'command' ;   (* none: field or enum value *)
+ByHand       = ( 'up' | 'down' )? 'by' 'hand' ;
 
 (* ---------- types ---------- *)
 TypeRef      = MapType | ( IDENT VersionSuffix? ) TypeMods ;
@@ -116,14 +140,15 @@ AnnValue     = STRING | INT | DECIMAL | 'true' | 'false' | IDENT ;
 ## The `@N` version suffix — exact rules
 
 `@N` is parsed on a `TypeRef` **before** the `?`/`[]` modifiers, with these
-constraints (`Parser.ParseTypeRef`, `RefuseVersionSuffix`):
+constraints:
 
 - `N` must be a positive integer **immediately adjacent** to `@` (no space:
   `Money@2`, not `Money@ 2`), with **no leading zero**. Violations → `PARSE020`.
-- Allowed only on **named** type references (value types/enums) — i.e. in
-  `identity`, `properties`, value-type/event `Field`s, and command `Arg`s.
-- **Rejected** on primitives, on relation targets, and on command `returns`
-  types (each → `PARSE020`).
+- Allowed on every **named** reference: fields, properties, arguments, relation
+  targets and `returns`. **Rejected** on primitives (`PARSE020`).
+- `N` is a major. `Money@2.1` is `PARSE020`.
+- **Required** once the target has more than one version (`RES007`), and never
+  needed before.
 - Disambiguation: `@` followed by an *identifier* is an **annotation**
   (`@csharp(...)`), not a version suffix. `@` followed by a digit/other is a
   version-suffix attempt.
@@ -154,6 +179,7 @@ named `Map` referenced without `<` still parses as an ordinary named reference.
 - An unexpected token where a section keyword or `}` is expected → `PARSE003`.
 - `cardinality` must be `one` or `many` → otherwise `PARSE006`.
 - A `[]` on a relation target → `PARSE005`.
+- An unknown or incomplete `migrate` step → `PARSE022`.
 - Top level expects `entity`/`type`/`enum` → otherwise `PARSE001`.
 - Duplicate annotation argument key → `PARSE008`.
 - Maximum nesting depth exceeded → `PARSE010`.

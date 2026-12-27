@@ -18,7 +18,10 @@ The build is not yet wired end-to-end; this repository is in active Phase 0 scaf
 ## The `gravc` CLI
 
 `gravc` is the command-line compiler: it validates (`gravc check`) and generates
-code (`gravc gen`) from `.gravity` sources. It is distributed two ways:
+code (`gravc gen`) from `.gravity` sources. Both compare the sources with the
+accepted contracts in `gravity.lock`, which `gravc lock` writes: run
+`gravc lock create --input <dir>` once per model and commit the file
+([`docs/specs.md`](docs/specs.md) §4.4). `gravc` is distributed two ways:
 
 - **Standalone single-file binaries** (self-contained — no .NET runtime
   required), attached to each

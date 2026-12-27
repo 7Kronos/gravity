@@ -29,4 +29,15 @@ internal static class RuleIds
     public const string Val028 = "VAL028"; // FR-124 deprecates names non-existent version
     public const string Val029 = "VAL029"; // FR-125 deprecates self / forward reference
     public const string Val030 = "VAL030"; // FR-138 deprecation window expired
+
+    // ADR 0001: differences no VAL02x rule covers, and the clauses that declare them.
+    public const string Val032 = "VAL032"; // required field added without a default
+    public const string Val033 = "VAL033"; // type changed without narrowing
+    public const string Val034 = "VAL034"; // enum value removed
+    public const string Val035 = "VAL035"; // enum value or state added without a fallback
+    public const string Val036 = "VAL036"; // command answer or side effect changed
+    public const string Val037 = "VAL037"; // migrate step that names nothing or contradicts the declarations
+    public const string Val038 = "VAL038"; // default or migration value that does not fit the type
+    public const string Val039 = "VAL039"; // fallback that names no existing value
+    public const string Val040 = "VAL040"; // edit in place that no rule classifies, refused as major
 }

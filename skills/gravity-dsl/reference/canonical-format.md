@@ -42,7 +42,8 @@ type <Name> {
 ```
 
 - `version N` is printed **only when N ≠ 1** (`type Money version 2 { ... }`).
-- Each field indented one level, `name: Type;`.
+- `deprecates` as on an entity, below.
+- Each field indented one level, `name: Type;`, or `name: Type = <default>;`.
 
 ### Enum
 
@@ -62,7 +63,8 @@ enum ContractType {
 }
 ```
 
-- `version N` printed only when `N ≠ 1`.
+- `version N` printed only when `N ≠ 1`; `deprecates` as on an entity.
+- A fallback follows its value: `Disputed fallback Pending`.
 
 ### Entity
 
@@ -89,14 +91,19 @@ entity <Name> version <N> {
     commands {
         ...
     }
+
+    migrate {
+        ...
+    }
 }
 ```
 
-- `version N` is **always** printed for entities (even `version 1`).
-- `deprecates`: ` deprecates version <M> until "<YYYY-MM-DD>"` immediately after
-  the version, before `{`.
+- `version N` is **always** printed for entities (even `version 1`). A minor is
+  printed only when it is not 0 (`version 2.1`, but `version 2`).
+- `deprecates`: ` deprecates version <M>` immediately after the version, before
+  `{`, then ` until "<YYYY-MM-DD>"` when a date was written.
 - **Section order is fixed**: identity, relations, properties, lifecycle, events,
-  commands. Empty sections are **omitted** entirely (and `identity` is always
+  commands, migrate. Empty sections are **omitted** entirely (and `identity` is always
   present). One blank line separates each emitted section.
 
 ### Section bodies
@@ -164,12 +171,27 @@ and `with side_effect`, when there is one, each on their own line three levels i
     }
 ```
 
+**migrate** — last in an entity, a type (one blank line before it) or an enum
+(also after a blank line). One step per line, in source order, nested blocks one
+level further in:
+```
+    migrate {
+        rename pay to salary;
+        add grade = 1;
+        change code down by hand;
+        rename event Left to Departed {
+            rename why to reason;
+        }
+    }
+```
+
 ## Type references
 
 `SourceWriter.WriteTypeRef` renders `Name@N?[]` in that fixed order:
 
 1. the type name (primitive keyword or named ref),
-2. `@N` only for named refs that carried a version suffix,
+2. `@N` only for named refs that carried a version suffix (relation targets and
+   `returns` included),
 3. `?` if optional,
 4. `[]` if array.
 

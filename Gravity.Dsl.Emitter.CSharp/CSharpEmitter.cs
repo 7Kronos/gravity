@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
+using System.Linq;
 using Gravity.Dsl.Ast;
 using Gravity.Dsl.Compiler.Resolution;
+using Gravity.Dsl.Compiler.Versioning;
 
 namespace Gravity.Dsl.Emitter.CSharp;
 
@@ -28,6 +30,9 @@ public sealed class CSharpEmitter : IEmitter
     /// <summary>Configuration key for the commands-file emission toggle.</summary>
     public const string ConfigKeyEmitCommands = "emit_commands";
 
+    /// <summary>Configuration key for the generation of every major under permanent names.</summary>
+    public const string ConfigKeyPastMajors = "past_majors";
+
     /// <inheritdoc/>
     public string TargetName => "csharp";
 
@@ -43,7 +48,8 @@ public sealed class CSharpEmitter : IEmitter
         new ConfigKey(ConfigKeyNamespace, ConfigValueKind.String, Required: false, Default: null),
         new ConfigKey(ConfigKeyFileScopedNamespaces, ConfigValueKind.Bool, Required: false, Default: true),
         new ConfigKey(ConfigKeyEmitEvents, ConfigValueKind.Bool, Required: false, Default: true),
-        new ConfigKey(ConfigKeyEmitCommands, ConfigValueKind.Bool, Required: false, Default: true)
+        new ConfigKey(ConfigKeyEmitCommands, ConfigValueKind.Bool, Required: false, Default: true),
+        new ConfigKey(ConfigKeyPastMajors, ConfigValueKind.Bool, Required: false, Default: false)
     ));
 
     /// <inheritdoc/>
@@ -58,21 +64,24 @@ public sealed class CSharpEmitter : IEmitter
         bool emitEvents = TryGetBool(config, ConfigKeyEmitEvents, defaultValue: true);
         bool emitCommands = TryGetBool(config, ConfigKeyEmitCommands, defaultValue: true);
 
-        // Map declaration name -> source SourceFile so we can resolve the DSL
-        // namespace and the original .gravity relative path for the header.
-        var declToFile = BuildDeclToFile(model);
+        bool pastMajors = TryGetBool(config, ConfigKeyPastMajors, defaultValue: false);
 
-        // Map entity FQN -> its identity field's C# type. Relation foreign keys
-        // are typed by their TARGET entity's identity (a relation is an FK to that
-        // identity), so the entity renderer needs this lookup to render FK fields.
-        var identityTypeByFqn = BuildIdentityTypeByFqn(model);
+        var declToFile = BuildDeclToFile(model);
+        string NamespaceOf(DeclKey key) =>
+            NamespaceMapper.Compose(declToFile[key].Namespace?.Name, configPrefix);
+        var typeNames = new TypeNames(model, pastMajors, NamespaceOf);
+        var emitted = pastMajors ? model.Declarations.Keys.ToHashSet() : typeNames.CurrentMajors();
+        var collisions = typeNames.Collisions(emitted, emitEvents, emitCommands);
+        if (collisions.Length > 0) return new EmitResult(collisions);
 
         // Walk Declarations in (FQN ordinal, Version asc) order (FR-161, enforced by
         // ImmutableSortedDictionary<DeclKey, TopLevelDecl> with DeclKeyComparer).
         foreach (var kv in model.Declarations)
         {
+            if (!emitted.Contains(kv.Key)) continue;
             var decl = kv.Value;
-            var sourceFile = declToFile[kv.Key.Fqn];
+            var sourceFile = declToFile[kv.Key];
+            var names = typeNames.In(kv.Key);
             string? dslNs = sourceFile.Namespace?.Name;
             string csharpNs = NamespaceMapper.Compose(dslNs, configPrefix);
             string dir = NamespaceMapper.ComposeDirectory(dslNs);
@@ -81,27 +90,27 @@ public sealed class CSharpEmitter : IEmitter
             switch (decl)
             {
                 case ValueTypeDecl vt:
-                    EmitOne(sink, Path.Combine(dir, vt.Name + ".cs"), sourceRel,
-                        Renderers.RenderValueType(vt, csharpNs, fileScoped));
+                    EmitOne(sink, Path.Combine(dir, names.Own(vt.Name) + ".cs"), sourceRel,
+                        Renderers.RenderValueType(vt, names, csharpNs, fileScoped));
                     break;
                 case EnumDecl en:
-                    EmitOne(sink, Path.Combine(dir, en.Name + ".cs"), sourceRel,
-                        Renderers.RenderEnum(en, csharpNs, fileScoped));
+                    EmitOne(sink, Path.Combine(dir, names.Own(en.Name) + ".cs"), sourceRel,
+                        Renderers.RenderEnum(en, names, csharpNs, fileScoped));
                     break;
                 case EntityDecl entity:
-                    EmitOne(sink, Path.Combine(dir, entity.Name + ".cs"), sourceRel,
-                        Renderers.RenderEntityRecord(entity, csharpNs, fileScoped, dslNs, identityTypeByFqn));
-                    EmitOne(sink, Path.Combine(dir, entity.Name + "State.cs"), sourceRel,
-                        Renderers.RenderStateEnum(entity, csharpNs, fileScoped));
+                    EmitOne(sink, Path.Combine(dir, names.Own(entity.Name) + ".cs"), sourceRel,
+                        Renderers.RenderEntityRecord(entity, names, csharpNs, fileScoped));
+                    EmitOne(sink, Path.Combine(dir, names.Own(entity.Name + "State") + ".cs"), sourceRel,
+                        Renderers.RenderStateEnum(entity, names, csharpNs, fileScoped));
                     if (emitEvents && entity.Events.Length > 0)
                     {
-                        EmitOne(sink, Path.Combine(dir, entity.Name + "Events.cs"), sourceRel,
-                            Renderers.RenderEvents(entity, csharpNs, fileScoped));
+                        EmitOne(sink, Path.Combine(dir, names.Own(entity.Name + "Events") + ".cs"), sourceRel,
+                            Renderers.RenderEvents(entity, names, csharpNs, fileScoped));
                     }
                     if (emitCommands && entity.Commands.Length > 0)
                     {
-                        EmitOne(sink, Path.Combine(dir, entity.Name + "Commands.cs"), sourceRel,
-                            Renderers.RenderCommands(entity, csharpNs, fileScoped));
+                        EmitOne(sink, Path.Combine(dir, names.Own(entity.Name + "Commands") + ".cs"), sourceRel,
+                            Renderers.RenderCommands(entity, names, csharpNs, fileScoped));
                     }
                     break;
             }
@@ -117,9 +126,9 @@ public sealed class CSharpEmitter : IEmitter
         sink.WriteFile(relPath.Replace('\\', '/'), formatted);
     }
 
-    private static Dictionary<string, SourceFile> BuildDeclToFile(ResolvedModel model)
+    private static Dictionary<DeclKey, SourceFile> BuildDeclToFile(ResolvedModel model)
     {
-        var map = new Dictionary<string, SourceFile>(StringComparer.Ordinal);
+        var map = new Dictionary<DeclKey, SourceFile>();
         foreach (var file in model.Files)
         {
             string ns = file.Namespace?.Name ?? string.Empty;
@@ -127,29 +136,7 @@ public sealed class CSharpEmitter : IEmitter
             {
                 string fqn = ns.Length == 0 ? decl.Name : ns + "." + decl.Name;
                 // First-seen wins; duplicates would already be caught by the resolver.
-                if (!map.ContainsKey(fqn))
-                {
-                    map[fqn] = file;
-                }
-            }
-        }
-        return map;
-    }
-
-    /// <summary>
-    /// Build a map of entity FQN -> the C# type of its <c>identity</c> field
-    /// (rendered through <see cref="TypeMapper"/>). Used by the entity renderer to
-    /// type relation foreign keys after the referent identity. First-seen wins for
-    /// multi-version FQNs; an entity's identity type is stable across versions.
-    /// </summary>
-    private static Dictionary<string, string> BuildIdentityTypeByFqn(ResolvedModel model)
-    {
-        var map = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var kv in model.Declarations)
-        {
-            if (kv.Value is EntityDecl entity && !map.ContainsKey(kv.Key.Fqn))
-            {
-                map[kv.Key.Fqn] = TypeMapper.Render(entity.Identity.Type);
+                map.TryAdd(new DeclKey(fqn, decl.Version), file);
             }
         }
         return map;

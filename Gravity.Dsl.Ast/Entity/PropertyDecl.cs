@@ -11,4 +11,8 @@ public sealed record PropertyDecl(
     string Name,
     TypeRef Type,
     ImmutableArray<AnnotationDecl> Annotations,
-    SourceSpan Span);
+    SourceSpan Span)
+{
+    /// <summary>Value of the property when a message written at an older minor lacks it (<c>= literal</c>), or <c>null</c>.</summary>
+    public LiteralValue? Default { get; init; }
+}

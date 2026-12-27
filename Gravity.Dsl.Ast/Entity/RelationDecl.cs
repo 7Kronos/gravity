@@ -14,4 +14,8 @@ public sealed record RelationDecl(
     Cardinality Cardinality,
     string? Semantic,
     ImmutableArray<AnnotationDecl> Annotations,
-    SourceSpan Span);
+    SourceSpan Span)
+{
+    /// <summary>The major named by <c>Target@N</c>; <c>null</c> when the target has a single version.</summary>
+    public int? TargetVersion { get; init; }
+}

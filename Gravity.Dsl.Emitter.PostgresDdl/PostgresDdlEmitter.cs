@@ -117,7 +117,7 @@ public sealed class PostgresDdlEmitter : IEmitter
                 }
             }
 
-            // 4b. migrations/ tree — V1 baseline + V<N> diffs (FR-426 / FR-427).
+            // 4b. migrations/ tree — V<N> creates the objects of major N (FR-426 / FR-427).
             MigrationRenderer.RenderAll(versions, model, typed, dslNs, declToFile, multiVersionFqns, sink, diags);
         }
 

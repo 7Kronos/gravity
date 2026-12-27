@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.IO;
 using Gravity.Dsl.Ast;
 using Gravity.Dsl.Compiler.Resolution;
+using Gravity.Dsl.Compiler.Versioning;
 using Gravity.Dsl.Emitter.Sample.Outline.Render;
 
 namespace Gravity.Dsl.Emitter.Sample.Outline;
@@ -73,17 +75,17 @@ public sealed class OutlineEmitter : IEmitter
             {
                 case EntityDecl entity:
                     sink.WriteFile(
-                        Combine(dir, entity.Name + ".md"),
+                        Combine(dir, FileName(model, kv.Key, entity.Name)),
                         EntityOutlineRenderer.Render(entity, kv.Key.Version));
                     break;
                 case ValueTypeDecl vt:
                     sink.WriteFile(
-                        Combine(dir, vt.Name + ".md"),
+                        Combine(dir, FileName(model, kv.Key, vt.Name)),
                         ValueTypeOutlineRenderer.Render(vt, kv.Key.Version));
                     break;
                 case EnumDecl en:
                     sink.WriteFile(
-                        Combine(dir, en.Name + ".md"),
+                        Combine(dir, FileName(model, kv.Key, en.Name)),
                         EnumOutlineRenderer.Render(en, kv.Key.Version));
                     break;
             }
@@ -91,6 +93,13 @@ public sealed class OutlineEmitter : IEmitter
 
         return new EmitResult(ImmutableArray<Diagnostic>.Empty);
     }
+
+    // Majors of one declaration coexist, so each needs a file of its own. A declaration
+    // with a single version keeps its plain name.
+    private static string FileName(ResolvedModel model, DeclKey key, string name) =>
+        model.VersionIndex[key.Fqn].Length > 1
+            ? name + ".v" + key.Version.ToString(CultureInfo.InvariantCulture) + ".md"
+            : name + ".md";
 
     private static Dictionary<string, SourceFile> BuildDeclToFile(ResolvedModel model)
     {

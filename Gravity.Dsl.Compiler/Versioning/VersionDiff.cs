@@ -54,12 +54,13 @@ internal static class VersionDiff
             // Same FQN as the previous decl: walk the (prev, next) link.
             if (prevDecl is not null && IsChained(prevDecl, decl, prevKey!.Value.Version))
             {
-                ApplyPerPairRules(prevDecl, decl, key.Fqn, sink);
+                ReportUndeclared(model, prevKey.Value, key, sink);
             }
             prevKey = key;
             prevDecl = decl;
         }
 
+        MigrationPlanner.CheckOrphans(model, sink);
         // Per-decl across the whole model.
         DiffRules.ApplyVal027(model, sink);
         DiffRules.ApplyVal028(model, sink);
@@ -70,33 +71,34 @@ internal static class VersionDiff
     }
 
     /// <summary>
-    /// The chain admission predicate; <paramref name="next"/> must be an entity whose
-    /// <c>deprecates version &lt;N&gt;</c> clause names <paramref name="prevVersion"/>.
+    /// The chain admission predicate; <paramref name="next"/> must be of the same kind and
+    /// its <c>deprecates version &lt;N&gt;</c> clause must name <paramref name="prevVersion"/>.
     /// Unchained pairs were already rejected at the resolver layer by <c>RES004</c>;
     /// returning <c>false</c> here simply skips the diff so we do not pile diagnostics
     /// on top of an already-broken model.
     /// </summary>
-    private static bool IsChained(TopLevelDecl prev, TopLevelDecl next, int prevVersion)
-    {
-        if (next is EntityDecl ent && ent.Deprecates is { } dep)
-        {
-            return dep.Version == prevVersion;
-        }
-        // ValueTypeDecl / EnumDecl never carry a deprecates clause in v1; the
-        // resolver already fired RES004 for any second version of one.
-        return false;
-    }
+    internal static bool IsChained(TopLevelDecl prev, TopLevelDecl next, int prevVersion) =>
+        prev.GetType() == next.GetType() && next.DeprecatesClause()?.Version == prevVersion;
 
-    private static void ApplyPerPairRules(
-        TopLevelDecl prev, TopLevelDecl next, string fqn, DiagnosticSink sink)
+    /// <summary>
+    /// Applies the declared migration to the previous major and reports what still
+    /// differs: exactly the differences nobody declared (ADR 0001, decision 5).
+    /// </summary>
+    private static void ReportUndeclared(ResolvedModel model, DeclKey prev, DeclKey next, DiagnosticSink sink)
     {
-        DiffRules.ApplyVal020(prev, next, fqn, sink);
-        DiffRules.ApplyVal021(prev, next, fqn, sink);
-        DiffRules.ApplyVal022(prev, next, fqn, sink);
-        DiffRules.ApplyVal023(prev, next, fqn, sink);
-        DiffRules.ApplyVal024(prev, next, fqn, sink);
-        DiffRules.ApplyVal025(prev, next, fqn, sink);
-        DiffRules.ApplyVal026(prev, next, fqn, sink);
+        var (expected, _) = MigrationPlanner.Build(model, prev, next, sink);
+        var current = PinnedDecls.Pin(model, next);
+        var found = new DiagnosticSink();
+        ShapeDiff.Compare(expected, current, next.Fqn, model.IdentityOf, model.IdentityOf, found);
+        foreach (var d in found.Flush())
+        {
+            if (d.Severity == DiagnosticSeverity.Info) continue;
+            sink.Add(
+                d.Severity == DiagnosticSeverity.Warning
+                    ? d
+                    : d with { Message = d.Message + "; declare it in the 'migrate' block of " + next },
+                next.Fqn, next.Version);
+        }
     }
 }
 

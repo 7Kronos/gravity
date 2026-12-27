@@ -75,7 +75,7 @@ public sealed class NoGlobalToolSubcommand : ISubcommand
         Directory.CreateDirectory(consumerDir);
         var registryDir = Path.Combine(consumerDir, "registry");
         Directory.CreateDirectory(registryDir);
-        File.WriteAllText(Path.Combine(registryDir, "Employee.gravity"), Fixtures.MinimalEmployeeGravity);
+        Fixtures.WriteMinimalModel(registryDir);
 
         var nugetCacheDir = Path.Combine(scratchDir, ".nuget-cache");
         ConsumerCsproj.Write(consumerDir, string.Empty, nugetCacheDir, packageVersion, localFeed);

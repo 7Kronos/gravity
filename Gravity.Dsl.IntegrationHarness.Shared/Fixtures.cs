@@ -1,3 +1,5 @@
+using System.IO;
+
 namespace Gravity.Dsl.IntegrationHarness.Shared;
 
 /// <summary>
@@ -40,6 +42,57 @@ public static class Fixtures
         + "  success: Boolean;\n"
         + "  message: String?;\n"
         + "}\n";
+
+    /// <summary>
+    /// The lock file of <see cref="MinimalEmployeeGravity"/>, as <c>gravc lock create</c> writes it.
+    /// </summary>
+    public const string MinimalEmployeeLock =
+        "// The accepted contract of every entity of this model. Written by gravc, reviewed like code.\n"
+        + "// `gravc lock accept` records a change, `gravc lock ship` freezes what a release carries.\n"
+        + "lock format 1;\n"
+        + "\n"
+        + "contract hr.Employee 1.0 unshipped {\n"
+        + "    entity hr.Employee version 1 {\n"
+        + "        identity id: UUID;\n"
+        + "\n"
+        + "        properties {\n"
+        + "            name: String;\n"
+        + "        }\n"
+        + "\n"
+        + "        lifecycle {\n"
+        + "            states {\n"
+        + "                Active, Terminated;\n"
+        + "            }\n"
+        + "            transitions {\n"
+        + "                Active -> Terminated on Terminated;\n"
+        + "            }\n"
+        + "        }\n"
+        + "\n"
+        + "        events {\n"
+        + "            Terminated {\n"
+        + "                terminated_at: DateTime;\n"
+        + "            };\n"
+        + "        }\n"
+        + "\n"
+        + "        commands {\n"
+        + "            Terminate(reason: String)\n"
+        + "                returns hr.TerminationResult@1\n"
+        + "                with side_effect Terminated;\n"
+        + "        }\n"
+        + "    }\n"
+        + "\n"
+        + "    type hr.TerminationResult version 1 {\n"
+        + "        success: Boolean;\n"
+        + "        message: String?;\n"
+        + "    }\n"
+        + "}\n";
+
+    /// <summary>Writes the minimal model, source and lock, into <paramref name="directory"/>.</summary>
+    public static void WriteMinimalModel(string directory)
+    {
+        File.WriteAllText(Path.Combine(directory, "Employee.gravity"), MinimalEmployeeGravity);
+        File.WriteAllText(Path.Combine(directory, "gravity.lock"), MinimalEmployeeLock);
+    }
 
     /// <summary>
     /// Minimal intentionally-broken Gravity DSL source (a property with a missing

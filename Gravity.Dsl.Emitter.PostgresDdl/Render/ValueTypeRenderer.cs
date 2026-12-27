@@ -40,7 +40,7 @@ internal static class ValueTypeRenderer
         {
             var field = vt.Fields[i];
             string colName = Identifier.ToSnakeCase(field.Name);
-            string colType = TypeMapper.MapType(field.Type, cfg, multiVersionFqns, declToFile);
+            string colType = TypeMapper.MapType(field.Type, cfg, multiVersionFqns, declToFile, model.Bindings);
             sb.Append(SqlWriter.Indent).Append(colName).Append(' ').Append(colType);
             if (i < vt.Fields.Length - 1) sb.Append(',');
             sb.Append(SqlWriter.Lf);
