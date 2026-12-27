@@ -475,6 +475,7 @@ public sealed record ResolvedModel(
 | `Bindings` | What each reference names, major included. See §6.3. |
 | `Migrations` | For each major that deprecates another, the complete conversion both ways. See §6.4. |
 | `Contracts` | For each entity major, what the lock file records. Empty when a model was resolved without the pipeline. See §6.4. |
+| `KnownMajors` | FQN → every major the lock or the source knows, retired ones included. Read it, not `VersionIndex`, to decide whether a generated name carries its major: a name then keeps its meaning once the other majors are gone. Empty without the pipeline. |
 
 ### 6.2 Iterating entities / value types / enums
 
@@ -546,10 +547,14 @@ the model with a diagnostic of your own. The built-in emitters do this:
 
 | Emitter | Several majors |
 | --- | --- |
-| `csharp` | By default, the latest major of each declaration plus the majors these pin; a declaration with several gets a `VN` suffix. With `past_majors: true`, every major under a permanent name: major 1 is `Money`, major 2 is `MoneyV2`, and so for `EmployeeStateV2`, events, commands and file names. Two declarations that end up with one name are `CSE001`. |
+| `csharp` | By default, the latest major of each declaration plus the majors these pin; a declaration that has, or ever had, several gets a `VN` suffix, so retiring major 1 does not rename `MoneyV2`. With `past_majors: true`, every major under a permanent name: major 1 is `Money`, major 2 is `MoneyV2`, and so for `EmployeeStateV2`, events, commands and file names. Two declarations that end up with one name are `CSE001`. |
 | `json-schema` | One file per major, `Money.v1.json` and `Money.v2.json`; a `$ref` points at the pinned one. |
 | `postgres-ddl` | One set of objects per major, `invoice_v1` and `invoice_v2`; a foreign key points at the pinned one. Moving rows between them is not generated. |
 | `outline` (sample) | One file per major, `Money.v1.md` and `Money.v2.md`. |
+
+Fields, arguments, events, commands and relations come in source order, which
+an author may change without a new version. If your output depends on their
+position, say so to your users.
 
 Turning `past_majors` on in a model whose only version of something is
 above 1 renames it (`Badge` version 3 becomes `BadgeV3`). Turn it on before

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using Gravity.Dsl.Ast;
 using Gravity.Dsl.Compiler.Parsing;
@@ -62,7 +63,7 @@ internal static class ShapeDiff
         }
         else if (Text(Common(prev, next)) != Text(Common(next, prev)))
         {
-            Unclassified("changed the default, the fallback, the meaning or the order of something it already had");
+            Unclassified("changed the default, the fallback or the meaning of something it already had, or the order of its values");
         }
 
         void Unclassified(string what) => sink.Add(new Diagnostic(
@@ -71,10 +72,28 @@ internal static class ShapeDiff
             next.Span), fqn, next.Version);
     }
 
-    /// <summary>Exact equality of two pinned declarations, minor aside.</summary>
+    /// <summary>Whether two pinned declarations have one shape. The minor and the migration are not part of it.</summary>
     public static bool Same(TopLevelDecl a, TopLevelDecl b) => Text(a) == Text(b);
 
-    private static string Text(TopLevelDecl decl)
+    /// <summary><see cref="Same"/>, except that a relation may point at another major of its target.</summary>
+    public static bool SameButRelationPins(TopLevelDecl a, TopLevelDecl b) => Same(WithoutPins(a), WithoutPins(b));
+
+    /// <summary>Whether two pinned declarations migrate from the same major by the same steps.</summary>
+    public static bool SameMigration(TopLevelDecl a, TopLevelDecl b) =>
+        Written(a) == Written(a.WithMigration(b.DeprecatesClause(), b.MigrateBlock()));
+
+    /// <summary>Short digest of a shape written as text.</summary>
+    public static string Digest(string text) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16].ToLowerInvariant();
+
+    /// <summary>The shape of a pinned declaration as text, without its minor and its migration.</summary>
+    public static string Text(TopLevelDecl decl) => Written(decl.WithMigration(null, null));
+
+    private static TopLevelDecl WithoutPins(TopLevelDecl decl) => decl is EntityDecl e
+        ? e with { Relations = e.Relations.Select(r => r with { TargetVersion = null }).ToImmutableArray() }
+        : decl;
+
+    private static string Written(TopLevelDecl decl)
     {
         var sb = new StringBuilder();
         SourceWriter.WriteLockDeclaration(sb, decl is EntityDecl e ? e with { Minor = 0 } : decl,

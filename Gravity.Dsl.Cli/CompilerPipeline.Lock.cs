@@ -25,7 +25,7 @@ public static partial class CompilerPipeline
         if (model.Files.Count == 0 && !System.IO.File.Exists(location.File)) return model;
 
         var found = new List<Diagnostic>();
-        var file = location.Read(found);
+        var file = location.Read((wholeModel?.Files ?? model.Files).Select(f => f.Path), found);
         if (file is not null && !HasFatalError(diags))
         {
             var declared = Declared(wholeModel?.Files ?? model.Files);

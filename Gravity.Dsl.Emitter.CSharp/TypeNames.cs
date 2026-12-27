@@ -15,8 +15,9 @@ namespace Gravity.Dsl.Emitter.CSharp;
 /// <c>MoneyV2</c>, <c>EmployeeStateV2</c>), so a name never changes which shape it means.
 /// </summary>
 /// <remarks>
-/// Without <c>past_majors</c>, a declaration with a single version keeps the bare name
-/// whatever its number: that is what was generated before majors could coexist.
+/// Without <c>past_majors</c>, a declaration that never had another version keeps the bare
+/// name whatever its number: that is what was generated before majors could coexist. The lock
+/// file remembers the versions that were retired.
 /// </remarks>
 internal sealed class TypeNames(ResolvedModel model, bool pastMajors, Func<DeclKey, string> namespaceOf)
 {
@@ -24,7 +25,8 @@ internal sealed class TypeNames(ResolvedModel model, bool pastMajors, Func<DeclK
     public const string CollisionRule = "CSE001";
 
     private string Suffix(DeclKey key) =>
-        key.Version > 1 && (pastMajors || model.VersionIndex[key.Fqn].Length > 1)
+        key.Version > 1 && (pastMajors || model.VersionIndex[key.Fqn].Length > 1
+            || (model.KnownMajors.TryGetValue(key.Fqn, out var known) && known.Length > 1))
             ? "V" + key.Version.ToString(CultureInfo.InvariantCulture)
             : string.Empty;
 

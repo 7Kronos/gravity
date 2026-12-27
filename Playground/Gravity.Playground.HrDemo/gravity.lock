@@ -7,12 +7,12 @@ contract hr.Employee 1.0 unshipped {
         identity id: UUID;
 
         properties {
-            first_name: String;
-            last_name: String;
-            email: String;
-            hire_date: Date;
-            contract_type: hr.ContractType@1;
             contact: hr.ContactInfo@1?;
+            contract_type: hr.ContractType@1;
+            email: String;
+            first_name: String;
+            hire_date: Date;
+            last_name: String;
         }
 
         lifecycle {
@@ -20,8 +20,8 @@ contract hr.Employee 1.0 unshipped {
                 Onboarding, Active, Terminated;
             }
             transitions {
-                Onboarding -> Active on Activated;
                 Active -> Terminated on Terminated;
+                Onboarding -> Active on Activated;
             }
         }
 
@@ -30,13 +30,13 @@ contract hr.Employee 1.0 unshipped {
                 activated_at: DateTime;
             };
             Terminated {
-                terminated_at: DateTime;
                 reason: String;
+                terminated_at: DateTime;
             };
         }
 
         commands {
-            Onboard(first_name: String, last_name: String, email: String, hire_date: Date, contract_type: hr.ContractType@1)
+            Onboard(contract_type: hr.ContractType@1, email: String, first_name: String, hire_date: Date, last_name: String)
                 returns hr.OnboardResult@1
                 with side_effect Activated;
             Terminate(reason: String)
@@ -58,12 +58,12 @@ contract hr.Employee 1.0 unshipped {
     }
 
     type hr.OnboardResult version 1 {
-        ok: Boolean;
         message: String?;
+        ok: Boolean;
     }
 
     type hr.TerminationResult version 1 {
-        ok: Boolean;
         message: String?;
+        ok: Boolean;
     }
 }

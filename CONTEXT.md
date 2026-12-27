@@ -26,6 +26,10 @@ _Avoid_: schema, snapshot
 **Lock**:
 The file that records the accepted contracts of a model.
 
+**Retired**:
+Said of a major that shipped and has left the source for good. Its number stays in the lock and is never given to another shape.
+_Avoid_: deleted, deprecated (still in the source, on its way out)
+
 **Side effect**:
 The event the answering system publishes because it accepted a command. A refusal has none, and a command whose acceptance makes the answering system publish nothing declares none.
 _Avoid_: result (the answer itself), triggered event

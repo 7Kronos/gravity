@@ -93,7 +93,8 @@ The `csharp` block also takes `emit_events` and `emit_commands` (both `true`
 by default). Set one to `false` when a plugin emitter writes those types
 itself. Value types are `partial`, so a plugin can add to them. Set
 `past_majors` to `true` (default `false`) to generate every major of the model
-under a permanent name (`Money`, `MoneyV2`) instead of the latest only.
+under a permanent name (`Money`, `MoneyV2`) instead of the latest only. The records
+are positional: reordering the fields of a model reorders their constructor parameters.
 
 `gravity.lock`, next to `Hr.gravity`, holds the accepted contract of the model.
 After a change to `Hr.gravity` the build stops until the change is accepted:

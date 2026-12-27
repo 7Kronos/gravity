@@ -32,9 +32,9 @@
   </ItemGroup>
 
   <!--
-    Runs on every build so an up-to-date stamp cannot hide what the lock must catch: a lock
-    that was edited or deleted (a missing input makes GravityDslGenerate run), and a source
-    file removed or renamed, which changes the recorded source list and not one timestamp.
+    Runs on every build so an up-to-date stamp cannot hide what the lock must catch: another
+    lock or another content, whatever its date, and a source file removed or renamed. All of it
+    is recorded in one file, whose timestamp moves when any of it changes.
   -->
   <Target Name="GravityDslCollectInputs" Condition=" '@(GravityDsl)' != '' ">
     <GravityDslInputsTask Sources="@(GravityDsl)"

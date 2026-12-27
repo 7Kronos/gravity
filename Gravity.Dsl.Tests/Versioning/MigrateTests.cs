@@ -384,6 +384,26 @@ public sealed class MigrateTests
             .Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData("identity id: UUID; properties { code: String; }", "identity code: String; properties { id: UUID; }", "", false)]
+    [InlineData("identity id: UUID; properties { code: String; }", "identity code: String; properties { id: UUID; }", "change code by hand;", true)]
+    [InlineData("identity id: UUID; properties { code: UUID; }", "identity code: UUID; properties { old: UUID; }", "rename id to old;", false)]
+    [InlineData("identity id: UUID; properties { code: UUID; }", "identity code: UUID;", "remove id by hand;", true)]
+    [InlineData("identity id: UUID; properties { code: UUID; }", "identity id: UUID; properties { old: UUID; }", "rename code to id; rename id to old;", true)]
+    public void IdentityMovedToAnotherField_MustBeDeclared(string v1, string v2, string migrate, bool declared)
+    {
+        var errors = ModelDirectory.Compile("entity X version 1 { " + v1 + " }\nentity X version 2 deprecates version 1 { " + v2
+            + " migrate { " + migrate + " } }\n").Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
+        if (declared)
+        {
+            errors.Should().BeEmpty(because: ModelDirectory.Text(errors));
+            return;
+        }
+        var error = errors.Should().ContainSingle(because: ModelDirectory.Text(errors)).Which;
+        error.RuleId.Should().Be("VAL020");
+        error.Message.Should().Contain("identity 'id' became 'code'").And.Contain("change code by hand");
+    }
+
     [Fact]
     public void StepsOfAnEventThatIsNotOnBothSides_AreVal037()
     {

@@ -1,12 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
+using System.Text;
 using Gravity.Dsl.Ast;
 using Gravity.Dsl.Compiler.Parsing;
 using Gravity.Dsl.Compiler.Resolution;
 using Gravity.Dsl.Compiler.Versioning;
-using RuleIds = Gravity.Dsl.Compiler.Validation.RuleIds;
 
 namespace Gravity.Dsl.Compiler.Locking;
 
@@ -110,7 +111,17 @@ internal sealed record Shape(
             return d;
         }
         var declarations = ImmutableSortedDictionary.CreateBuilder<DeclKey, TopLevelDecl>(DeclKeyComparer.Instance);
-        foreach (var (k, role) in Walk(key, Find)) declarations[k] = Part(Find(k)!, role);
+        foreach (var (k, role) in Walk(key, Find))
+        {
+            var part = Part(Find(k)!, role).Sorted();
+            // The steps of another entity are in its own contract.
+            if (part is not EntityDecl || k == key)
+            {
+                var source = model.Declarations[k];
+                part = part.WithMigration(source.DeprecatesClause(), source.MigrateBlock());
+            }
+            declarations[k] = part;
+        }
         return new Shape(((EntityDecl)declarations[key]).Minor, declarations.ToImmutable(),
             ImmutableDictionary<(string, int, string), int>.Empty);
     }
@@ -141,10 +152,39 @@ internal sealed record Shape(
             && !FallbacksOf(d.Value).ContainsKey(value)
         select "'" + value + "' of " + d.Key;
 
+    /// <summary>Same minor, same declarations, same migrations.</summary>
     public bool SameAs(Shape other) =>
         Minor == other.Minor
         && Declarations.Keys.SequenceEqual(other.Declarations.Keys)
-        && Declarations.All(d => ShapeDiff.Same(d.Value, other.Declarations[d.Key]));
+        && Declarations.All(d => ShapeDiff.Same(d.Value, other.Declarations[d.Key]))
+        && !ChangedMigrations(other).Any();
+
+    /// <summary>
+    /// Declarations both shapes have, with another migration. It is recorded but not part of
+    /// the shape: a later minor on either side may need another step.
+    /// </summary>
+    public IEnumerable<DeclKey> ChangedMigrations(Shape other) =>
+        Declarations.Where(d => other.Declarations.TryGetValue(d.Key, out var o) && !ShapeDiff.SameMigration(d.Value, o))
+            .Select(d => d.Key);
+
+    /// <summary>The same shape without the migrations of the declarations that match.</summary>
+    public Shape WithoutMigrations(Func<TopLevelDecl, bool> which) => this with
+    {
+        Declarations = Declarations.SetItems(Declarations.Where(d => which(d.Value))
+            .Select(d => KeyValuePair.Create(d.Key, d.Value.WithMigration(null, null)))),
+    };
+
+    /// <summary>
+    /// Digest of all that is frozen once shipped: the declarations and the history of their
+    /// values, without the migrations.
+    /// </summary>
+    public string Digest(DeclKey key)
+    {
+        var sb = new StringBuilder(key + "." + Minor.ToString(CultureInfo.InvariantCulture) + "\n");
+        var marks = Marks(key.Version);
+        foreach (var d in Declarations.Values) SourceWriter.WriteLockDeclaration(sb, d.WithMigration(null, null), marks, string.Empty);
+        return ShapeDiff.Digest(sb.ToString());
+    }
 
     /// <summary>
     /// Every difference of <paramref name="next"/> from this shape, classified by
@@ -153,25 +193,16 @@ internal sealed record Shape(
     public IReadOnlyList<Diagnostic> DifferencesTo(Shape next, DeclKey root)
     {
         var sink = new DiagnosticSink();
-        var (mine, theirs) = (Walk(root, Find), Walk(root, next.Find));
-        foreach (var (key, role) in mine)
+        var theirs = Walk(root, next.Find);
+        // A declaration that stopped being reachable was let go by a change of one that still
+        // is: only a relation may do that without a major difference, and it carries an identity.
+        foreach (var (key, role) in Walk(root, Find))
         {
             if (!theirs.TryGetValue(key, out var nextRole)) continue;
             var shared = (ClosureRole)Math.Min((int)role, (int)nextRole);
             ShapeDiff.CompareInPlace(
                 Part(Declarations[key], shared), Part(next.Declarations[key], shared), key.Fqn,
                 IdentityOf, next.IdentityOf, sink);
-        }
-        var found = sink.Flush();
-        if (found.Any(d => d.Severity == DiagnosticSeverity.Error)) return found;
-
-        // Whatever stopped being reachable was let go by a change named above, which is
-        // then major. Only a relation that moved to another major may let go silently.
-        foreach (var (key, role) in mine)
-        {
-            if (role == ClosureRole.Identity || theirs.ContainsKey(key)) continue;
-            sink.Add(new Diagnostic(DiagnosticSeverity.Error, RuleIds.Val040,
-                key + " is no longer part of " + root, next.Declarations[root].Span), root.Fqn, root.Version);
         }
         return sink.Flush();
     }

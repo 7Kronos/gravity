@@ -409,7 +409,9 @@ public static class Resolver
                 Error("RES007",
                     "reference to '" + name + "' must name its version: '" + name + "' has versions "
                         + FormatVersionList(versions) + "; write '" + name + "@"
-                        + versions[^1].ToString(CultureInfo.InvariantCulture) + "' or the one it means",
+                        + versions[^2].ToString(CultureInfo.InvariantCulture) + "' to keep what it meant before version "
+                        + versions[^1].ToString(CultureInfo.InvariantCulture) + ", or '" + name + "@"
+                        + versions[^1].ToString(CultureInfo.InvariantCulture) + "' to move to it",
                     span);
             }
         }

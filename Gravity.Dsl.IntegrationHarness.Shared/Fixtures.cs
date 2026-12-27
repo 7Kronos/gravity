@@ -82,8 +82,8 @@ public static class Fixtures
         + "    }\n"
         + "\n"
         + "    type hr.TerminationResult version 1 {\n"
-        + "        success: Boolean;\n"
         + "        message: String?;\n"
+        + "        success: Boolean;\n"
         + "    }\n"
         + "}\n";
 

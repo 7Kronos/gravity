@@ -97,6 +97,21 @@ internal static class MigrationPlanner
                 o.Properties.Select(Property).Prepend(Identity(o)).ToImmutableArray(),
                 n.Properties.Select(Property).Prepend(Identity(n)).ToImmutableArray(),
                 steps, MigrateTarget.Member);
+            var kept = memberPlan.First(m => m.From == o.Identity.FieldName);
+            if (kept.To != n.Identity.FieldName && !steps.Any(s => s switch
+                {
+                    RemoveStep r => r.Target == MigrateTarget.Member && r.Name == o.Identity.FieldName,
+                    AddStep a => a.Target == MigrateTarget.Member && a.Name == n.Identity.FieldName,
+                    RenameStep r => r.Target == MigrateTarget.Member && r.To == n.Identity.FieldName,
+                    ChangeStep c => c.Target == MigrateTarget.Member && c.Name == n.Identity.FieldName,
+                    _ => false
+                }))
+            {
+                // Both fields exist on both sides, so comparing the shapes cannot see it.
+                Report(RuleIds.Val020, "identity '" + o.Identity.FieldName + "' became '" + n.Identity.FieldName + "' in " + To
+                    + "; declare it in the 'migrate' block, with 'change " + n.Identity.FieldName + " by hand;' when that field already existed",
+                    n.Identity.Span);
+            }
             var identity = members.FirstOrDefault(m => m.Name == n.Identity.FieldName)
                 ?? members.FirstOrDefault(m => m.Name == o.Identity.FieldName);
 

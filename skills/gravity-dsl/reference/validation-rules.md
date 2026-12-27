@@ -71,7 +71,7 @@ uses the same rules for an edit in place.
 
 | Id     | Severity | Meaning |
 |--------|----------|---------|
-| VAL020 | Error    | Field removed (entity property, value-type field, or event payload field). |
+| VAL020 | Error    | Field removed (entity property, value-type field, or event payload field), or another field became the identity. |
 | VAL021 | Error    | Type narrowed on a surviving field (e.g. `Long`→`Int`, optional lost, array lost, `DateTime`→`Date`). |
 | VAL022 | Error    | A lifecycle state was removed. |
 | VAL023 | Error    | A command was removed. |
@@ -90,7 +90,7 @@ uses the same rules for an edit in place.
 | VAL037 | Error    | A `migrate` step names nothing, contradicts another, or describes no difference; or the block has no `deprecates`. |
 | VAL038 | Error    | A literal is not a value of its type (default, `add`, `remove`). |
 | VAL039 | Error    | A `fallback` names an undeclared value, itself, or leads to nothing the older major knows. |
-| VAL040 | Error    | A difference no other rule names: order of members, a changed default or fallback. Reported in place only. |
+| VAL040 | Error    | A difference no other rule names: a changed default or fallback, another order of enum values or states. Reported in place only. |
 
 ## Lock file (`LOCK`)
 
@@ -99,13 +99,14 @@ command or the edit that settles it.
 
 | Id      | Severity | Meaning |
 |---------|----------|---------|
-| LOCK001 | Error | There is no lock file: `gravc lock create --input <dir>`, once per model. |
-| LOCK002 | Error | The lock file cannot be read (merge conflict, manual edit). |
+| LOCK001 | Error | There is no lock file, or more than one. If the model ever had one, restore it from version control or move it to the place the message names. `gravc lock create --input <dir>` is for a model that never had any. |
+| LOCK002 | Error | The lock file cannot be read, or a merge or an edit altered a shipped shape. Keep each contract from the side that shipped it. |
 | LOCK003 | Error | The lock file has a format this `gravc` does not know. |
-| LOCK004 | Error | An acceptable change is not accepted yet: `gravc lock accept`. |
-| LOCK005 | Error | A major change to a shipped version: put it back, or declare the next major. |
+| LOCK004 | Error | An acceptable change, or a changed `migrate` step, is not accepted yet: `gravc lock accept`. |
+| LOCK005 | Error | A major change to a shipped version, or a version number used a second time: put it back, or declare the next major. |
 | LOCK006 | Error | The minor in the source is not the one the change calls for. |
 | LOCK007 | Error | A version in the lock is gone from the source: put it back, `accept` if it never shipped, `retire` if it did. |
+| LOCK008 | Error | `check --shipped` only: an accepted version was never shipped. |
 
 The C# emitter adds `CSE001` (error): two declarations would generate one C# name,
 such as a declared `MoneyV2` beside `Money` version 2.

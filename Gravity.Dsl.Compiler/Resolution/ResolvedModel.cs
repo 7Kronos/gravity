@@ -42,6 +42,14 @@ public sealed record ResolvedModel(
     /// </summary>
     public ImmutableSortedDictionary<DeclKey, EntityContract> Contracts { get; init; }
         = ImmutableSortedDictionary<DeclKey, EntityContract>.Empty.WithComparers(DeclKeyComparer.Instance);
+
+    /// <summary>
+    /// FQN → every major the lock file or the source knows, ascending, retired ones included. An
+    /// emitter that names things after majors reads it so that a name keeps its meaning once the
+    /// other majors are gone. Empty on a model resolved without a lock.
+    /// </summary>
+    public ImmutableSortedDictionary<string, ImmutableArray<int>> KnownMajors { get; init; }
+        = ImmutableSortedDictionary<string, ImmutableArray<int>>.Empty.WithComparers(System.StringComparer.Ordinal);
 }
 
 /// <summary>

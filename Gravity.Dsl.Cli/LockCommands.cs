@@ -42,7 +42,9 @@ public static class LockCommands
         var judge = new LockJudge(location.File, location.Command);
         var declared = LockJudge.Entities(model).Select(e => e.Key).ToHashSet();
         bool exists = File.Exists(location.File);
-        var current = verb == "create" && !exists ? LockFile.Empty : location.Read(diagnostics);
+        var current = verb == "create" && !exists && location.IsFree(diagnostics)
+            ? LockFile.Empty
+            : diagnostics.Count > 0 ? null : location.Read(model.Files.Select(f => f.Path), diagnostics);
         if (current is null) return Done(false);
 
         LockFile? next;
@@ -66,7 +68,7 @@ public static class LockCommands
                 next = diagnostics.Count > 0 ? null : Ship(current, notes);
                 break;
             case "retire":
-                next = Retire(current, declared, entity, location, diagnostics, notes);
+                next = Retire(current, model, entity, location, diagnostics, notes);
                 break;
             default:
                 throw new ArgumentException("unknown lock verb '" + verb + "'", nameof(verb));
@@ -74,10 +76,25 @@ public static class LockCommands
         if (next is null) return Done(false);
 
         if (exists && notes.Count == 0) notes.Add(location.File + " is up to date");
-        else Write(location.File, next.Write());
+        else if (!Write(location, next, diagnostics)) return new LockResult(false, diagnostics.ToImmutableArray(), ImmutableArray<string>.Empty);
         return Done(true);
 
         LockResult Done(bool success) => new(success, diagnostics.ToImmutableArray(), notes.ToImmutableArray());
+    }
+
+    /// <summary>LOCK008 for each accepted version no release carried yet: a release that has one forgot <c>lock ship</c>.</summary>
+    public static ImmutableArray<Diagnostic> Unshipped(string inputRoot, string? lockFile = null)
+    {
+        var location = LockLocation.ForDirectory(inputRoot, lockFile);
+        var diagnostics = new List<Diagnostic>();
+        var file = location.Read(Array.Empty<string>(), diagnostics);
+        foreach (var entry in file?.Entries.Values.Where(e => !e.IsShipped) ?? Enumerable.Empty<LockEntry>())
+        {
+            diagnostics.Add(new Diagnostic(DiagnosticSeverity.Error, LockRuleIds.Lock008,
+                entry.Version + " was accepted but never shipped; before a release, run `" + location.Command("ship") + "` and commit the lock",
+                new SourceSpan(location.File, 1, 1, 0)));
+        }
+        return diagnostics.ToImmutableArray();
     }
 
     private static LockFile Ship(LockFile file, List<string> notes)
@@ -88,11 +105,13 @@ public static class LockCommands
             entries = entries.SetItem(entry.Key, entry with { Shipped = entry.Accepted });
             notes.Add("shipped " + entry.Version);
         }
-        return new LockFile(entries);
+        // A type a shipped contract holds again is judged there. An entity never comes back.
+        var next = file with { Entries = entries };
+        return next with { Retired = next.Retired.RemoveRange(next.Retired.Where(r => r.Value.Digest is not null && next.Ships(r.Key)).Select(r => r.Key)) };
     }
 
     private static LockFile? Retire(
-        LockFile file, IReadOnlySet<DeclKey> declared, string? entity, LockLocation location,
+        LockFile file, ResolvedModel model, string? entity, LockLocation location,
         List<Diagnostic> diagnostics, List<string> notes)
     {
         int at = entity?.LastIndexOf('@') ?? -1;
@@ -103,18 +122,38 @@ public static class LockCommands
             return null;
         }
         var key = new DeclKey(entity![..at], major);
-        if (declared.Contains(key))
+        if (model.Declarations.ContainsKey(key))
         {
             diagnostics.Add(Error(key + " is still in the source; remove its declaration first", location));
             return null;
         }
-        if (!file.Entries.ContainsKey(key))
+        if (!file.Entries.TryGetValue(key, out var entry))
         {
             notes.Add(key + " is not in the lock; nothing to retire");
             return file;
         }
         notes.Add("retired " + key);
-        return new LockFile(file.Entries.Remove(key));
+
+        // What the source can no longer migrate from goes with it.
+        bool Orphaned(TopLevelDecl d) =>
+            d.DeprecatesClause() is { } from && !model.Declarations.ContainsKey(new DeclKey(d.Name, from.Version));
+        var next = file with
+        {
+            Entries = file.Entries.Remove(key).ToImmutableSortedDictionary(e => e.Key, e => e.Value with
+            {
+                Accepted = e.Value.Accepted.WithoutMigrations(Orphaned),
+                Shipped = e.Value.Shipped?.WithoutMigrations(Orphaned),
+            }, DeclKeyComparer.Instance),
+        };
+        if (entry.Shipped is not { } shipped) return next;
+        var retired = next.Retired.ToBuilder();
+        retired[key] = new RetiredMajor(shipped.Minor, null);
+        foreach (var (k, decl) in entry.Accepted.Declarations)
+        {
+            if (decl is EntityDecl || !shipped.Declarations.ContainsKey(k) || next.Ships(k)) continue;
+            retired.TryAdd(k, new RetiredMajor(0, ShapeDiff.Digest(ShapeDiff.Text(decl))));
+        }
+        return next with { Retired = retired.ToImmutable() };
     }
 
     /// <summary>
@@ -136,15 +175,28 @@ public static class LockCommands
         static bool IsError(Diagnostic d) => d.Severity == DiagnosticSeverity.Error;
     }
 
-    /// <summary>Written beside and renamed, so an interrupted run leaves the old lock or the new one.</summary>
-    private static void Write(string path, string text)
+    /// <summary>
+    /// Reads the text back before it replaces anything: a lock no command can read would leave
+    /// its author without a way out. Written beside and renamed, so an interrupted run
+    /// leaves the old lock or the new one.
+    /// </summary>
+    internal static bool Write(LockLocation location, LockFile file, List<Diagnostic> diagnostics)
     {
-        if (File.Exists(path) && File.ReadAllText(path).Replace("\r\n", "\n", StringComparison.Ordinal) == text) return;
+        string path = location.File, text = file.Write();
+        var doubts = new List<Diagnostic>();
+        if (LockFile.Read(path, text, doubts)?.Write() != text)
+        {
+            diagnostics.Add(Error("the lock file was not written, because gravc could not read it back; this is a defect of gravc"
+                + string.Concat(doubts.Select(d => ". " + d.Message)), location));
+            return false;
+        }
+        if (File.Exists(path) && File.ReadAllText(path).Replace("\r\n", "\n", StringComparison.Ordinal) == text) return true;
         var directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
         Directory.CreateDirectory(directory);
         string temporary = path + ".tmp";
         File.WriteAllText(temporary, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         File.Move(temporary, path, overwrite: true);
+        return true;
     }
 
     private static Diagnostic Error(string message, LockLocation location) =>

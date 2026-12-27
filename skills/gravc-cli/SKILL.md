@@ -116,7 +116,7 @@ Ensure `~/.dotnet/tools` is on your PATH.
 ## Using gravc
 
 ```text
-gravc check --input <dir> [--plugin <path>]* [--as-of YYYY-MM-DD] [--lock <file>]
+gravc check --input <dir> [--plugin <path>]* [--as-of YYYY-MM-DD] [--lock <file>] [--shipped]
 gravc gen   --input <dir> --output <dir> [--emitter <name>]* [--plugin <path>]* [--as-of YYYY-MM-DD] [--lock <file>]
 gravc lock  create|accept|ship --input <dir> [--lock <file>]
 gravc lock  retire --input <dir> --entity <Name@major> [--lock <file>]
@@ -134,7 +134,8 @@ gravc lock  retire --input <dir> --entity <Name@major> [--lock <file>]
   (defaults to today). Makes builds reproducible.
 - **`--plugin <path>`** — load external emitter assembly(ies); `<path>` is a
   `.dll` or a directory of them; repeatable. Works in both distributions.
-
+- **`--shipped`** — `check` only: also fail when an accepted version was never
+  shipped. For a release build, after `lock ship`.
 - **`--lock <file>`** — lock file of the model; `gravity.lock` in the `--input`
   directory by default.
 
@@ -146,14 +147,21 @@ again safely:
 - **`lock accept`** — after a change: record it, or say why it is refused.
 - **`lock ship`** — in the release workflow: freeze every accepted version.
 - **`lock retire --entity hr.Employee@1`** — after removing a shipped version from
-  the source: forget it.
+  the source: let it go. Its number stays in the file and cannot be declared again.
 
-Commit the file with the model. After a merge conflict in it, take either side and
-run `gravc lock accept`; if both sides had shipped, keep the shipped entries of both.
+Commit the file with the model. After a merge conflict in it, choose **for each
+contract**, never one side for the whole file: keep the side where the contract is
+`shipped`, or has the higher `shipped` minor; when they are equal, either. Keep every
+`retired` line of both sides. Then run `gravc lock accept`. Keeping an `unshipped` side
+over a shipped one unfreezes what a release carried, and nothing can detect it.
 
-**In MSBuild**, `Gravity.Dsl.MsBuild` compares the same way. It takes the nearest
-`gravity.lock` from the common directory of the sources up to the project directory,
-or `$(GravityDslLockFile)`.
+If the file is missing, restore it from version control: `lock create` on a model that
+had one forgets what shipped.
+
+**In MSBuild**, `Gravity.Dsl.MsBuild` compares the same way. It takes the
+`gravity.lock` between the common directory of the sources and the project directory,
+or `$(GravityDslLockFile)`. Without one, it expects it in the project directory. Two on
+the way are an error.
 
 **Exit status:** `0` on success; non-zero when validation fails or arguments are
 invalid. Diagnostics are written to stderr (errors) / stdout (warnings), each as

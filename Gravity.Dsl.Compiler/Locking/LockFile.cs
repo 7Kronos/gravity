@@ -24,6 +24,13 @@ internal sealed record LockEntry(DeclKey Key, Shape Accepted, Shape? Shipped)
 }
 
 /// <summary>
+/// A major that shipped and is no longer in any contract. An entity keeps its last
+/// <paramref name="Minor"/> and is never declared again; a type or enum keeps the
+/// <paramref name="Digest"/> of its shape, the only one its number may stand for.
+/// </summary>
+internal sealed record RetiredMajor(int Minor, string? Digest);
+
+/// <summary>
 /// The accepted contracts of a model (ADR 0001, decisions 7 and 8). The text is the DSL
 /// itself in canonical form with pinned, fully-qualified names, so a diff of the lock reads
 /// like a diff of the model.
@@ -31,6 +38,18 @@ internal sealed record LockEntry(DeclKey Key, Shape Accepted, Shape? Shipped)
 internal sealed record LockFile(ImmutableSortedDictionary<DeclKey, LockEntry> Entries)
 {
     public const int Format = 1;
+
+    /// <summary>Majors that shipped once and that nothing in <see cref="Entries"/> holds any more.</summary>
+    public ImmutableSortedDictionary<DeclKey, RetiredMajor> Retired { get; init; } =
+        ImmutableSortedDictionary.Create<DeclKey, RetiredMajor>(DeclKeyComparer.Instance);
+
+    /// <summary>Whether a shipped shape has <paramref name="key"/> in its closure.</summary>
+    public bool Ships(DeclKey key) => Entries.Values.Any(e => e.Shipped?.Declarations.ContainsKey(key) == true);
+
+    /// <summary>Every major this file knows of, retired ones included.</summary>
+    public IEnumerable<DeclKey> Majors => Entries.Values
+        .SelectMany(e => e.Accepted.Declarations.Keys.Concat(e.Shipped?.Declarations.Keys ?? Enumerable.Empty<DeclKey>()))
+        .Concat(Retired.Keys);
 
     private const string Header =
         "// The accepted contract of every entity of this model. Written by gravc, reviewed like code.\n"
@@ -72,13 +91,20 @@ internal sealed record LockFile(ImmutableSortedDictionary<DeclKey, LockEntry> En
                 if (entry is not null && !entries.TryAdd(key, entry)) Malformed(key + " appears twice", e.Span);
             }
         }
-        return diagnostics.Count == errorsBefore ? new LockFile(entries.ToImmutable()) : null;
+        var retired = Empty.Retired.ToBuilder();
+        foreach (var r in syntax.Retired)
+        {
+            var key = new DeclKey(r.Name, r.Major);
+            if (entries.ContainsKey(key)) Malformed(key + " is both retired and present", r.Span);
+            else if (!retired.TryAdd(key, new RetiredMajor(r.Minor, r.Digest))) Malformed(key + " is retired twice", r.Span);
+        }
+        return diagnostics.Count == errorsBefore ? new LockFile(entries.ToImmutable()) { Retired = retired.ToImmutable() } : null;
 
         LockEntry? Entry(DeclKey key, LockEntrySyntax e)
         {
             var accepted = Build(key, e.Minor, e.Declarations, e.Since, e.Span);
             if (accepted is null) return null;
-            if (e.Shipped) return new LockEntry(key, accepted, accepted);
+            if (e.Shipped) return Genuine(accepted) ? new LockEntry(key, accepted, accepted) : null;
             if (e.BaseVersion is not { } version) return new LockEntry(key, accepted, null);
             if (version.Major != key.Version || version.Minor != e.Minor - 1)
             {
@@ -91,10 +117,20 @@ internal sealed record LockFile(ImmutableSortedDictionary<DeclKey, LockEntry> En
             var declarations = accepted.Declarations.Where(d => !gone.Contains(d.Key) && !own.Contains(d.Key))
                 .Select(d => d.Key == key ? ((EntityDecl)d.Value) with { Minor = version.Minor } : d.Value)
                 .Concat(e.BaseDeclarations);
-            var since = accepted.Since.Where(s => !own.Contains(new DeclKey(s.Key.Name, s.Key.Version)))
+            var since = accepted.Since.Where(s => new DeclKey(s.Key.Name, s.Key.Version) is var k && !own.Contains(k) && !gone.Contains(k))
                 .Concat(e.BaseSince);
             var shipped = Build(key, version.Minor, declarations, since, e.Span);
-            return shipped is null ? null : new LockEntry(key, accepted, shipped);
+            return shipped is null || !Genuine(shipped) ? null : new LockEntry(key, accepted, shipped);
+
+            // A merge can join the mark of one side with an edit of the other, without a conflict.
+            bool Genuine(Shape shape)
+            {
+                if (shape.Digest(key) == e.Digest) return true;
+                diagnostics.Add(new Diagnostic(DiagnosticSeverity.Error, LockRuleIds.Lock002,
+                    "the shape of " + key.Fqn + " " + Number(key, shape) + " is not the one that shipped: a merge or an edit altered it. "
+                        + "Restore the whole contract from the side that shipped it, then run `gravc lock accept`", e.Span));
+                return false;
+            }
         }
 
         Shape? Build(
@@ -104,7 +140,7 @@ internal sealed record LockFile(ImmutableSortedDictionary<DeclKey, LockEntry> En
             var byKey = ImmutableSortedDictionary.CreateBuilder<DeclKey, TopLevelDecl>(DeclKeyComparer.Instance);
             foreach (var d in declarations)
             {
-                if (!byKey.TryAdd(new DeclKey(d.Name, d.Version), d))
+                if (!byKey.TryAdd(new DeclKey(d.Name, d.Version), d.Sorted()))
                 {
                     Malformed(d.Name + "@" + d.Version + " is declared twice in " + key, d.Span);
                     return null;
@@ -133,7 +169,8 @@ internal sealed record LockFile(ImmutableSortedDictionary<DeclKey, LockEntry> En
 
         void Malformed(string why, SourceSpan span) => diagnostics.Add(new Diagnostic(
             DiagnosticSeverity.Error, LockRuleIds.Lock002,
-            "the lock file cannot be read: " + why + ". Restore it from version control, or resolve the merge and run the command again",
+            "the lock file cannot be read: " + why + ". Restore it from version control. After a merge, keep for each contract the side "
+                + "where it is shipped, or has the higher shipped minor, then run `gravc lock accept`",
             span));
     }
 
@@ -142,15 +179,24 @@ internal sealed record LockFile(ImmutableSortedDictionary<DeclKey, LockEntry> En
     {
         var sb = new StringBuilder(Header);
         sb.Append("lock format ").Append(Format.ToString(CultureInfo.InvariantCulture)).Append(";\n");
+        if (!Retired.IsEmpty) sb.Append('\n');
+        foreach (var (key, was) in Retired)
+        {
+            sb.Append("retired ").Append(key.Fqn).Append(" version ").Append(key.Version.ToString(CultureInfo.InvariantCulture));
+            if (was.Digest is { } digest) sb.Append(" \"").Append(digest).Append('"');
+            else sb.Append('.').Append(was.Minor.ToString(CultureInfo.InvariantCulture));
+            sb.Append(";\n");
+        }
         foreach (var (key, entry) in Entries)
         {
             sb.Append("\ncontract ").Append(key.Fqn).Append(' ').Append(Number(key, entry.Accepted))
-              .Append(entry.IsShipped ? " shipped {\n" : " unshipped {\n");
+              .Append(entry.IsShipped ? " shipped \"" + entry.Accepted.Digest(key) + "\" {\n" : " unshipped {\n");
             Declarations(sb, key, entry.Accepted, entry.Accepted.Declarations.Keys, "    ");
             if (entry.Shipped is { } shipped && !entry.IsShipped)
             {
-                sb.Append("\n    shipped ").Append(Number(key, shipped)).Append(" {\n");
-                bool any = Declarations(sb, key, shipped,
+                sb.Append("\n    shipped ").Append(Number(key, shipped)).Append(" \"").Append(shipped.Digest(key)).Append("\" {\n");
+                // Its migrations are not frozen, so only the accepted ones are kept.
+                bool any = Declarations(sb, key, shipped.WithoutMigrations(_ => true),
                     shipped.Declarations.Where(d => !entry.Accepted.Declarations.TryGetValue(d.Key, out var now)
                         || !ShapeDiff.Same(d.Value, now)).Select(d => d.Key), "        ");
                 var added = entry.Accepted.Declarations.Keys.Where(k => !shipped.Declarations.ContainsKey(k)).ToList();
@@ -187,10 +233,10 @@ internal sealed record LockFile(ImmutableSortedDictionary<DeclKey, LockEntry> En
 /// <summary>Rule ids of the lock file (ADR 0001).</summary>
 public static class LockRuleIds
 {
-    /// <summary>There is no lock file.</summary>
+    /// <summary>There is no lock file, or more than one.</summary>
     public const string Lock001 = "LOCK001";
 
-    /// <summary>The lock file cannot be read.</summary>
+    /// <summary>The lock file cannot be read, or a shipped shape in it was altered.</summary>
     public const string Lock002 = "LOCK002";
 
     /// <summary>The lock file was written in another format.</summary>
@@ -199,7 +245,7 @@ public static class LockRuleIds
     /// <summary>The source holds a change nobody accepted yet.</summary>
     public const string Lock004 = "LOCK004";
 
-    /// <summary>A shipped version was changed in a way its readers would not survive.</summary>
+    /// <summary>A shipped version was changed in a way its readers would not survive, or its number was used again.</summary>
     public const string Lock005 = "LOCK005";
 
     /// <summary>The minor written in the source is not the one the change calls for.</summary>
@@ -207,4 +253,7 @@ public static class LockRuleIds
 
     /// <summary>The lock holds a version the source no longer declares.</summary>
     public const string Lock007 = "LOCK007";
+
+    /// <summary>A version about to be released was never marked as shipped (<c>check --shipped</c>).</summary>
+    public const string Lock008 = "LOCK008";
 }

@@ -13,7 +13,7 @@ contract ops.Employee 1.0 unshipped {
 }
 
 contract ops.Employee 2.0 unshipped {
-    entity ops.Employee version 2 {
+    entity ops.Employee version 2 deprecates version 1 {
         identity id: UUID;
 
         properties {

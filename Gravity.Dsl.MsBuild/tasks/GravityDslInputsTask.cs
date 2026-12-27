@@ -10,7 +10,7 @@ namespace Gravity.Dsl.MsBuild;
 
 /// <summary>
 /// Gives <c>GravityDslGenerate</c> the two inputs a timestamp on the sources does not cover:
-/// where the lock file is, and which files the model is made of.
+/// where the lock file is and what it says, and which files the model is made of.
 /// </summary>
 public sealed class GravityDslInputsTask : Task
 {
@@ -24,7 +24,7 @@ public sealed class GravityDslInputsTask : Task
     /// <summary>Absolute path to <c>$(MSBuildProjectDirectory)</c>.</summary>
     public string ProjectDirectory { get; set; } = string.Empty;
 
-    /// <summary>File that records the source list; rewritten only when the list changes.</summary>
+    /// <summary>File that records the source list and the lock; rewritten only when one of them changes.</summary>
     [Required]
     public string SourceListFile { get; set; } = string.Empty;
 
@@ -39,7 +39,7 @@ public sealed class GravityDslInputsTask : Task
         sources.Sort(StringComparer.Ordinal);
         ResolvedLockFile = ResolveLock(LockFile, sources, ProjectDirectory);
 
-        string list = string.Join("\n", sources) + "\n";
+        string list = LockLocation.Inputs(sources, ResolvedLockFile);
         string file = Path.GetFullPath(Path.Combine(ProjectDirectory, SourceListFile));
         if (!File.Exists(file) || File.ReadAllText(file) != list)
         {

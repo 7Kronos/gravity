@@ -193,20 +193,33 @@ entity Employee version 2.1 deprecates version 1 until "2026-12-31" {
 
 **Defaults and fallbacks.** A field may have a default (`grade: Int = 1`), used when a message does not carry it. An enum value or a lifecycle state added after its declaration names the existing one to hand to a reader that does not know it (`Disputed fallback Pending`), and goes last.
 
-**The lock.** `gravity.lock`, in the root of the model and committed with it, records the accepted contract of every entity at each major: its declaration and every declaration it reaches, the minor, whether it shipped, and the minor at which each enum value appeared. `check`, `gen` and the MSBuild target require it and compare the source with it. The `gravc lock` verbs are the only things that write it:
+**The lock.** `gravity.lock`, in the root of the model and committed with it, records the accepted contract of every entity at each major: its declaration and every declaration it reaches, the minor, whether it shipped, the minor at which each enum value appeared, and the `migrate` steps. `check`, `gen` and the MSBuild target require it and compare the source with it. The `gravc lock` verbs are the only things that write it:
 
 | Verb | Does |
 | --- | --- |
 | `create` | Records the current shapes, as unshipped. Once per model. |
 | `accept` | Records the changes made since. A version that never shipped takes any change. A shipped one takes minor changes, with its minor raised by one. |
-| `ship` | Marks every accepted version as shipped. Meant for the release workflow. |
-| `retire --entity <Name@major>` | Forgets a shipped version whose declaration was removed. |
+| `ship` | Marks every accepted version as shipped. Meant for the release workflow, where `gravc check --shipped` then fails if one was forgotten. |
+| `retire --entity <Name@major>` | Lets a shipped version go once its declaration was removed. Its number stays recorded and is never used again. |
 
-A change is always judged against the shape that shipped, not against the last one accepted, so two steps never get through what one step would not. A shipped past major is history: its declaration is not edited, and only a minor change to a type it shares still reaches it.
+A change is always judged against the shape that shipped, not against the last one accepted, so two steps never get through what one step would not. A shipped past major is history: its declaration is not edited. Two changes still reach it, as a minor: one to a type it shares, and a relation moved to a later major of its target, without which that target could never be retired.
+
+What the lock does not freeze:
+
+- **Order.** Fields, arguments, events, commands and relations may be reordered without a new version: messages are read by name. The lock writes them sorted by name, so a reorder does not show in it either. It does show in generated code: the C# records are positional, so a reorder, like a field inserted in the middle, changes the order of their constructor parameters. Code that builds them by position must be recompiled and checked; name the arguments. Enum values and lifecycle states keep their order, because a target may number them.
+- **Migration steps.** They are recorded, because changing one changes what old messages become, but a shipped major may still change them: a later minor of the past major can need another step. The change waits for `accept` and shows in the lock's diff.
+- **Annotations and comments.** They are not recorded. Tightening `@json_schema(maxLength: ...)` changes what the generated schema accepts and leaves no trace in the lock: review it as a change of that target.
+- **What no entity reaches.** A type or enum outside every contract is not in the lock, before or after it is removed.
+
+Between two majors, a changed default, a changed fallback and a new order of values need no step: each major keeps its own, and conversion goes by name. A change of the field that identifies the entity does need one (`change code by hand;` when the field already existed).
+
+**One lock, one place.** A model has one lock file, above all its sources. `gravc` expects it in the `--input` directory; the MSBuild target takes the one between the common directory of the sources and the project directory, and expects it in the project directory when there is none. A second one on the way is an error, and so is a missing one: restore it from version control, because a new lock forgets what shipped.
+
+**Merging.** A shipped shape carries a digest, so a merge that joins the `shipped` mark of one side with an edit of the other is refused. In a conflict, keep for each contract the side where it is shipped, or has the higher shipped minor, then run `gravc lock accept`. Taking the other side would unfreeze what a release carried, and no check can see it.
 
 | Minor | Major |
 | --- | --- |
-| Optional or defaulted field added | Field removed, renamed or reordered; required field added |
+| Optional or defaulted field added | Field removed or renamed; required field added |
 | Event or command added; optional or defaulted argument added | Event, command or argument removed; required argument added |
 | Enum value or state added last, with a fallback | Value or state removed, reordered, or added without a fallback |
 | Optional or many relation added; relation moved to another major whose identity has the same type | Required relation added; identity type changed |

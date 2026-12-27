@@ -210,9 +210,15 @@ entity Employee version 2 deprecates version 1 until "2026-12-31" {
 | The change to a **shipped** entity | Do |
 | --- | --- |
 | Optional or defaulted field, new event or command, new enum value with a fallback | Raise its minor by one, then `gravc lock accept`. For a shared type or enum, raise the minor of every entity that carries it: `gravc check` lists them. |
-| Anything else (removal, rename, type, order, default, answer, side effect) | Add a new major beside the old one, leave the old one as it is, pin the references, then `gravc lock accept`. |
+| Anything else (removal, rename, type, order of enum values or states, default, answer, side effect) | Add a new major beside the old one, leave the old one as it is, pin the references, then `gravc lock accept`. |
 
   An entity that never shipped takes any change with `gravc lock accept` alone.
+  Reordering fields, arguments, events, commands or relations needs nothing, but it
+  reorders the parameters of generated C# constructors.
+- A changed `migrate` step on a shipped major needs `gravc lock accept` only. Say so to
+  the author: it changes how stored messages are read.
+- Never run `gravc lock create` because a lock is missing: ask for the old one first. A new
+  one forgets what shipped.
 - Do not run `gravc lock ship` or `gravc lock retire` unless asked: they belong to the
   release of the model.
 

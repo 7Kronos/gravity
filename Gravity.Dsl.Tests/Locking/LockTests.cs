@@ -23,9 +23,10 @@ public sealed class LockTests
 
     private static async Task Refused(ModelDirectory model, string rule, string saying = "shop.")
     {
-        var built = await model.Check();
+        // Whatever else waits for accept is not the refusal.
+        var built = (await model.Check()).Where(d => d.RuleId != "LOCK004").ToArray();
         var accepted = model.Run("accept");
-        foreach (var diagnostics in new[] { built, accepted.Diagnostics })
+        foreach (var diagnostics in new[] { built, accepted.Diagnostics.ToArray() })
         {
             diagnostics.Select(d => d.RuleId).Distinct().Should().Equal(new[] { rule }, because: ModelDirectory.Text(diagnostics));
             ModelDirectory.Text(diagnostics).Should().Contain(saying);
@@ -112,7 +113,7 @@ public sealed class LockTests
         model.Must("accept");
         model.Lock.Should().Contain("contract shop.Order 1.1 unshipped {")
             .And.Contain("Held fallback Open since 1.1").And.Contain("Lost fallback New since 1.1")
-            .And.Contain("shipped 1.0 {").And.Contain("without shop.Zip version 1;");
+            .And.Contain("shipped 1.0 \"").And.Contain("without shop.Zip version 1;");
 
         var diagnostics = new System.Collections.Generic.List<Diagnostic>();
         LockFile.Read(model.LockPath, model.Lock, diagnostics)!.Write().Should().Be(model.Lock);
@@ -495,7 +496,9 @@ public sealed class LockTests
         string source = Path.Combine(model.Root, "project", "models", "deep", "a.gravity");
         string project = Path.Combine(model.Root, "project");
         File.WriteAllText(model.LockPath, "outside");
-        LockLocation.Find(new[] { source }, project).Should().Be(Path.Combine(project, "models", "deep", "gravity.lock"));
+        LockLocation.Find(new[] { source }, project).Should().Be(Path.Combine(project, "gravity.lock"));
+        File.WriteAllText(Path.Combine(project, "models", "gravity.lock"), "inside");
+        LockLocation.Find(new[] { source }, project).Should().Be(Path.Combine(project, "models", "gravity.lock"));
         File.WriteAllText(Path.Combine(project, "gravity.lock"), "inside");
         LockLocation.Find(new[] { source }, project).Should().Be(Path.Combine(project, "gravity.lock"));
     }

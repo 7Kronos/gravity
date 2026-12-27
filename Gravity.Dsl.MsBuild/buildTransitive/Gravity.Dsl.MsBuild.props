@@ -15,8 +15,9 @@
     <!-- FR-251: generated artifacts land under $(IntermediateOutputPath)Generated/<emitter>/. -->
     <GravityDslOutputDir Condition=" '$(GravityDslOutputDir)' == '' ">$(IntermediateOutputPath)Generated</GravityDslOutputDir>
 
-    <!-- <GravityDslLockFile> names the lock file of the model. Left empty, it is the nearest
-         gravity.lock from the common directory of the sources up to the project directory. -->
+    <!-- <GravityDslLockFile> names the lock file of the model. Left empty, it is the
+         gravity.lock between the common directory of the sources and the project directory, where
+         it is expected when there is none. More than one on the way is an error. -->
 
     <!-- FR-200: opt-out for projects with fully-explicit <GravityDsl Include="..." /> lists. -->
     <GravityDslDisableDefaultItems Condition=" '$(GravityDslDisableDefaultItems)' == '' ">false</GravityDslDisableDefaultItems>

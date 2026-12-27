@@ -27,12 +27,13 @@ internal sealed record LockJudge(string Path, Func<string, string> Command)
     /// </summary>
     public void Check(ResolvedModel model, LockFile file, IReadOnlySet<DeclKey> declared, List<Diagnostic> diagnostics)
     {
+        var reused = Reused(model, file, diagnostics);
         foreach (var (key, entity) in Entities(model))
         {
             var entry = file.Entries.GetValueOrDefault(key);
             var source = Shape.FromSource(model, key);
             if (entry is not null && entry.Accepted.SameAs(source)) continue;
-            if (Judge(entry, key, source, entity, IsLatest(key, declared), diagnostics) is null) continue;
+            if (reused.Contains(key) || Judge(entry, key, source, entity, IsLatest(key, declared), diagnostics) is null) continue;
             var changes = entry is null ? "it is not in the lock" : "changed since it was accepted" + Summary(entry.Accepted, source, key);
             diagnostics.Add(new Diagnostic(DiagnosticSeverity.Error, LockRuleIds.Lock004,
                 Number(key, source) + ": " + changes + "; review it and run `" + Command("accept") + "`", entity.Span));
@@ -47,6 +48,8 @@ internal sealed record LockJudge(string Path, Func<string, string> Command)
     public LockFile? Accept(ResolvedModel model, LockFile file, List<Diagnostic> diagnostics, List<string> notes)
     {
         int before = diagnostics.Count;
+        var recorded = new List<string>();
+        var reused = Reused(model, file, diagnostics);
         var entries = file.Entries.ToBuilder();
         var declared = Entities(model).Select(e => e.Key).ToHashSet();
         foreach (var (key, entity) in Entities(model))
@@ -54,10 +57,11 @@ internal sealed record LockJudge(string Path, Func<string, string> Command)
             var entry = file.Entries.GetValueOrDefault(key);
             var source = Shape.FromSource(model, key);
             if (entry is not null && entry.Accepted.SameAs(source)) continue;
+            if (reused.Contains(key)) continue;
             var judged = Judge(entry, key, source, entity, IsLatest(key, declared), diagnostics);
             if (judged is null) continue;
             entries[key] = judged;
-            notes.Add("accepted " + Number(key, source) + (entry is null ? " (new)" : Summary(entry.Accepted, source, key)));
+            recorded.Add("accepted " + Number(key, source) + (entry is null ? " (new)" : Summary(entry.Accepted, source, key)));
         }
         foreach (var entry in file.Entries.Values.Where(e => !declared.Contains(e.Key)))
         {
@@ -67,9 +71,42 @@ internal sealed record LockJudge(string Path, Func<string, string> Command)
                 continue;
             }
             entries.Remove(entry.Key);
-            notes.Add("dropped " + entry.Version + ", which never shipped");
+            recorded.Add("dropped " + entry.Version + ", which never shipped");
         }
-        return diagnostics.Count == before ? new LockFile(entries.ToImmutable()) : null;
+        if (diagnostics.Count > before) return null;
+        notes.AddRange(recorded);
+        return file with { Entries = entries.ToImmutable() };
+    }
+
+    /// <summary>
+    /// A version number names one shape for ever: readers, archives and generated names rely on
+    /// it. Reports the declarations that take the number of a retired major, and the new
+    /// entity majors below one that shipped.
+    /// </summary>
+    private static HashSet<DeclKey> Reused(ResolvedModel model, LockFile file, List<Diagnostic> diagnostics)
+    {
+        var found = new HashSet<DeclKey>();
+        foreach (var (key, decl) in model.Declarations)
+        {
+            string? why = null;
+            if (file.Retired.TryGetValue(key, out var was))
+            {
+                if (was.Digest is null) why = "was shipped, then retired for good";
+                else if (was.Digest != ShapeDiff.Digest(ShapeDiff.Text(PinnedDecls.Pin(model, key).Sorted()))) why = "was shipped with another shape, then retired";
+            }
+            else if (decl is EntityDecl && !file.Entries.ContainsKey(key)
+                && file.Majors.Any(k => k.Fqn == key.Fqn && k.Version > key.Version && (file.Ships(k) || file.Retired.ContainsKey(k))))
+            {
+                why = "is new, but a later version of it was shipped";
+            }
+            if (why is null) continue;
+            found.Add(key);
+            int next = file.Majors.Concat(model.Declarations.Keys).Where(k => k.Fqn == key.Fqn).Max(k => k.Version) + 1;
+            diagnostics.Add(new Diagnostic(DiagnosticSeverity.Error, LockRuleIds.Lock005,
+                key + " " + why + ". A version number never gets a second meaning; declare version "
+                    + next.ToString(CultureInfo.InvariantCulture) + " instead", decl.Span));
+        }
+        return found;
     }
 
     /// <summary>The model with <see cref="ResolvedModel.Contracts"/> filled from an up-to-date lock.</summary>
@@ -91,7 +128,12 @@ internal sealed record LockJudge(string Path, Func<string, string> Command)
                         Shape.FallbacksOf(accepted.Declarations[k]).GetValueOrDefault(v))).ToImmutableArray(),
                     DeclKeyComparer.Instance));
         }
-        return model with { Contracts = contracts.ToImmutable() };
+        return model with
+        {
+            Contracts = contracts.ToImmutable(),
+            KnownMajors = file.Majors.Concat(model.Declarations.Keys).Distinct().GroupBy(k => k.Fqn, k => k.Version)
+                .ToImmutableSortedDictionary(g => g.Key, g => g.Order().ToImmutableArray(), StringComparer.Ordinal),
+        };
     }
 
     public static IEnumerable<(DeclKey Key, EntityDecl Entity)> Entities(ResolvedModel model) =>
@@ -130,7 +172,8 @@ internal sealed record LockJudge(string Path, Func<string, string> Command)
         if (major.Count > 0) return null;
 
         bool same = differences.Count == 0;
-        if (!isLatest && !ShapeDiff.Same(shipped.Declarations[key], source.Declarations[key]))
+        // A relation may follow its target to a later major, or that target could never retire.
+        if (!isLatest && !ShapeDiff.SameButRelationPins(shipped.Declarations[key], source.Declarations[key]))
         {
             Refuse(LockRuleIds.Lock005, frozen + " is a shipped past major: its own declaration is history and is not edited"
                 + Named(differences) + ". Put it back and make the change in the latest major", entity.Span);
@@ -146,7 +189,8 @@ internal sealed record LockJudge(string Path, Func<string, string> Command)
                 entity.Span);
             return null;
         }
-        return new LockEntry(key, same ? shipped : source.WithHistory(shipped), shipped);
+        var accepted = source.WithHistory(shipped);
+        return new LockEntry(key, accepted, same ? accepted : shipped);
 
         void Refuse(string rule, string message, SourceSpan span) =>
             diagnostics.Add(new Diagnostic(DiagnosticSeverity.Error, rule, message, span));
@@ -165,8 +209,12 @@ internal sealed record LockJudge(string Path, Func<string, string> Command)
     private static string Number(DeclKey key, Shape shape) =>
         key + "." + shape.Minor.ToString(CultureInfo.InvariantCulture);
 
-    private static string Summary(Shape before, Shape after, DeclKey key) => Named(before.DifferencesTo(after, key));
+    private static string Summary(Shape before, Shape after, DeclKey key) => Named(
+        before.DifferencesTo(after, key).Select(d => d.Message)
+            .Concat(before.ChangedMigrations(after).Select(k => "the migration of " + k + " changed")));
 
-    private static string Named(IReadOnlyList<Diagnostic> differences) =>
-        differences.Count == 0 ? string.Empty : " (" + string.Join("; ", differences.Select(d => d.Message).Distinct()) + ")";
+    private static string Named(IReadOnlyList<Diagnostic> differences) => Named(differences.Select(d => d.Message));
+
+    private static string Named(IEnumerable<string> differences) =>
+        string.Join("; ", differences.Distinct()) is { Length: > 0 } all ? " (" + all + ")" : string.Empty;
 }

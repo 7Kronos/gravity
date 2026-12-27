@@ -41,6 +41,14 @@ public static partial class SourceWriter
         return sb.ToString();
     }
 
+    /// <summary>Canonical text of one migration step.</summary>
+    internal static string Step(MigrateStep step)
+    {
+        var sb = new StringBuilder();
+        WriteStep(sb, step, string.Empty);
+        return sb.ToString();
+    }
+
     private static void WriteVersionSuffix(StringBuilder sb, int? version)
     {
         if (version is { } v) sb.Append('@').Append(v.ToString(CultureInfo.InvariantCulture));

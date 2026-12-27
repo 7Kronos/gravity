@@ -127,6 +127,26 @@ public sealed class TwoMajorsTests
             .Should().BeEquivalentTo("Employee", "EmployeeState");
     }
 
+    /// <summary>Major 1 is gone, and major 2 still answers to the name it was given beside it.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("    past_majors: true\n")]
+    public async Task CSharp_KeepsTheNameOfAMajor_OnceTheOthersAreRetired(string option)
+    {
+        const string first = "type Money version 1 { a: Int; }\nentity Order version 1 { identity id: UUID; properties { m: Money@1; } }\n";
+        const string second = "type Money version 2 deprecates version 1 { a: Int; }\n"
+            + "entity Order version 2 deprecates version 1 { identity id: UUID; properties { m: Money@2; } }\n";
+        using var model = new ModelDirectory(first + second).Must("create").Must("ship");
+        string[] Names(System.Collections.Generic.IReadOnlyDictionary<string, string> files) => GeneratedCode.Compile(files)
+            .GetExportedTypes().Select(t => t.Name).Where(n => n.EndsWith("V2", StringComparison.Ordinal) || option.Length == 0).ToArray();
+
+        var before = Names(await model.Gen("csharp", Config("csharp", option)));
+        before.Should().BeEquivalentTo("MoneyV2", "OrderV2", "OrderStateV2");
+        model.Write(second.Replace(" deprecates version 1", ""));
+        model.Must("retire", "Order@1");
+        Names(await model.Gen("csharp", Config("csharp", option))).Should().BeEquivalentTo(before);
+    }
+
     [Theory]
     [InlineData("type MoneyV2 version 1 { a: Int; }", "type Money version 1 { a: Int; }\ntype Money version 2 deprecates version 1 { a: Int; }")]
     [InlineData("type EmployeeStateV2 version 1 { a: Int; }", "entity Employee version 1 { identity id: UUID; }\nentity Employee version 2 deprecates version 1 { identity id: UUID; }")]

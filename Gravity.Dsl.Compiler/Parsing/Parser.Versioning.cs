@@ -29,12 +29,22 @@ public static partial class Parser
         var diagnostics = new List<Diagnostic>(lex.Diagnostics);
         var state = new ParserState(lex.Tokens, path, diagnostics) { IsLock = true };
         var entries = ImmutableArray.CreateBuilder<LockEntrySyntax>();
+        var retired = ImmutableArray.CreateBuilder<LockRetiredSyntax>();
         try
         {
             state.ExpectWord("lock");
             state.ExpectWord("format");
             state.Expect(TokenKind.IntegerLiteral);
             state.Expect(TokenKind.Semicolon);
+            while (state.TakeWord("retired"))
+            {
+                var name = state.ExpectName();
+                state.Expect(TokenKind.Version);
+                var (major, minor) = ParseVersion(state);
+                string? digest = state.Peek().Kind == TokenKind.StringLiteral ? state.Consume().Lexeme : null;
+                state.Expect(TokenKind.Semicolon);
+                retired.Add(new LockRetiredSyntax(name.Lexeme, major, minor, digest, name.Span));
+            }
             while (state.Peek().Kind != TokenKind.EndOfFile)
             {
                 entries.Add(ParseLockEntry(state));
@@ -44,7 +54,7 @@ public static partial class Parser
         {
             diagnostics.Add(ex.Diagnostic);
         }
-        return new LockFileSyntax(entries.ToImmutable(), diagnostics);
+        return new LockFileSyntax(retired.ToImmutable(), entries.ToImmutable(), diagnostics);
     }
 
     private static LockEntrySyntax ParseLockEntry(ParserState s)
@@ -54,7 +64,9 @@ public static partial class Parser
         var (major, minor) = ParseVersion(s);
         s.ContractMajor = major;
         bool shipped = s.TakeWord("shipped");
-        if (!shipped) s.ExpectWord("unshipped");
+        string? digest = null;
+        if (shipped) digest = s.Expect(TokenKind.StringLiteral).Lexeme;
+        else s.ExpectWord("unshipped");
         s.Expect(TokenKind.LBrace);
         s.Since.Clear();
         var accepted = ParseLockDeclarations(s);
@@ -67,6 +79,7 @@ public static partial class Parser
         if (!shipped && s.TakeWord("shipped"))
         {
             baseVersion = ParseVersion(s);
+            digest = s.Expect(TokenKind.StringLiteral).Lexeme;
             s.Expect(TokenKind.LBrace);
             baseDecls = ParseLockDeclarations(s);
             while (s.TakeWord("without"))
@@ -80,7 +93,7 @@ public static partial class Parser
         }
         var baseSince = s.Since.ToImmutableDictionary();
         s.Expect(TokenKind.RBrace);
-        return new LockEntrySyntax(name, major, minor, shipped, accepted, since,
+        return new LockEntrySyntax(name, major, minor, shipped, digest, accepted, since,
             baseVersion, baseDecls, baseSince, without.ToImmutable(), start.Span);
     }
 
@@ -455,7 +468,13 @@ public static partial class Parser
 }
 
 /// <summary>Lock file as parsed, before its entries are checked for consistency.</summary>
-internal sealed record LockFileSyntax(ImmutableArray<LockEntrySyntax> Entries, IReadOnlyList<Diagnostic> Diagnostics);
+internal sealed record LockFileSyntax(
+    ImmutableArray<LockRetiredSyntax> Retired,
+    ImmutableArray<LockEntrySyntax> Entries,
+    IReadOnlyList<Diagnostic> Diagnostics);
+
+/// <summary>One <c>retired</c> line as parsed.</summary>
+internal sealed record LockRetiredSyntax(string Name, int Major, int Minor, string? Digest, SourceSpan Span);
 
 /// <summary>One <c>contract</c> block as parsed.</summary>
 internal sealed record LockEntrySyntax(
@@ -463,6 +482,7 @@ internal sealed record LockEntrySyntax(
     int Major,
     int Minor,
     bool Shipped,
+    string? Digest,
     ImmutableArray<TopLevelDecl> Declarations,
     ImmutableDictionary<(string Name, int Version, string Value), int> Since,
     (int Major, int Minor)? BaseVersion,

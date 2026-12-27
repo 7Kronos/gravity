@@ -120,7 +120,7 @@ public sealed class MultiVersionResolverTests
         var error = result.Diagnostics.Should().ContainSingle().Which;
         error.RuleId.Should().Be("RES007");
         error.Severity.Should().Be(DiagnosticSeverity.Error);
-        error.Message.Should().Contain("Project@2");
+        error.Message.Should().Contain("write 'Project@1' to keep what it meant before version 2");
     }
 
     [Fact]

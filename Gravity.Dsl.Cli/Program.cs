@@ -53,7 +53,11 @@ internal static class Program
         if (!TryExpandPlugins(parsed.Plugins, out var pluginAssemblies)) return 1;
         var result = await CompilerPipeline.Check(parsed.Input, asOf, parsed.Emitters, pluginAssemblies, parsed.Lock).ConfigureAwait(false);
         PrintDiagnostics(result.Diagnostics);
-        return result.Success ? 0 : 1;
+        if (!result.Success) return 1;
+        if (!parsed.Shipped) return 0;
+        var unshipped = LockCommands.Unshipped(parsed.Input, parsed.Lock);
+        PrintDiagnostics(unshipped);
+        return unshipped.IsEmpty ? 0 : 1;
     }
 
     private static async Task<int> RunGen(string[] args)
@@ -185,6 +189,7 @@ internal static class Program
         string? output = null;
         string? asOfRaw = null;
         string? lockFile = null;
+        bool shipped = false;
         var emitters = new List<string>();
         var plugins = new List<string>();
         for (int i = 1; i < args.Length; i++)
@@ -194,6 +199,9 @@ internal static class Program
                 case "--input":
                     if (++i >= args.Length) { Console.Error.WriteLine("gravc: --input requires a value"); return null; }
                     input = args[i];
+                    break;
+                case "--shipped" when !allowOutput:
+                    shipped = true;
                     break;
                 case "--output":
                     if (!allowOutput) { Console.Error.WriteLine("gravc: --output not valid for this command"); return null; }
@@ -226,7 +234,7 @@ internal static class Program
             Console.Error.WriteLine("gravc: --input <dir> is required");
             return null;
         }
-        return new ParsedArgs(input, output, emitters, plugins, asOfRaw, lockFile);
+        return new ParsedArgs(input, output, emitters, plugins, asOfRaw, lockFile, shipped);
     }
 
     private static int UsageExit(int code, string? message = null)
@@ -239,18 +247,19 @@ internal static class Program
     private static void PrintUsage()
     {
         Console.Error.WriteLine("usage: gravc <command> [options]");
-        Console.Error.WriteLine("  gravc check --input <dir> [--plugin <path>]* [--as-of YYYY-MM-DD] [--lock <file>]");
+        Console.Error.WriteLine("  gravc check --input <dir> [--plugin <path>]* [--as-of YYYY-MM-DD] [--lock <file>] [--shipped]");
         Console.Error.WriteLine("  gravc gen --input <dir> --output <dir> [--emitter <name>]* [--plugin <path>]* [--as-of YYYY-MM-DD] [--lock <file>]");
         Console.Error.WriteLine("  gravc lock create --input <dir> [--lock <file>]   accept the current shapes as unshipped");
         Console.Error.WriteLine("  gravc lock accept --input <dir> [--lock <file>]   accept the changes made since");
         Console.Error.WriteLine("  gravc lock ship   --input <dir> [--lock <file>]   freeze every accepted version");
         Console.Error.WriteLine("  gravc lock retire --input <dir> --entity <Name@major> [--lock <file>]");
-        Console.Error.WriteLine("                                                    forget a shipped version removed from the source");
+        Console.Error.WriteLine("                                                    retire a shipped version removed from the source");
         Console.Error.WriteLine();
         Console.Error.WriteLine("  --plugin <path>  Additional emitter assembly (DLL) or directory containing");
         Console.Error.WriteLine("                   *.dll emitter assemblies. May be repeated.");
         Console.Error.WriteLine("  --lock <file>    Lock file of the model; gravity.lock in the input directory by default.");
+        Console.Error.WriteLine("  --shipped        Also fail when an accepted version was never shipped; for a release build.");
     }
 
-    private sealed record ParsedArgs(string Input, string? Output, List<string> Emitters, List<string> Plugins, string? AsOfRaw, string? Lock);
+    private sealed record ParsedArgs(string Input, string? Output, List<string> Emitters, List<string> Plugins, string? AsOfRaw, string? Lock, bool Shipped);
 }

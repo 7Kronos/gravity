@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Gravity.Dsl.Ast;
+using Gravity.Dsl.Compiler.Parsing;
 using Gravity.Dsl.Compiler.Resolution;
 
 namespace Gravity.Dsl.Compiler.Versioning;
@@ -28,6 +30,49 @@ internal static class PinnedDecls
         EnumDecl n => n.Migrate,
         _ => null
     };
+
+    /// <summary><paramref name="decl"/> with another migration: the major it comes from and its steps. The window is left out.</summary>
+    public static TopLevelDecl WithMigration(this TopLevelDecl decl, DeprecatesClause? source, MigrateBlock? block)
+    {
+        source = source is null ? null : source with { UntilIso8601 = null };
+        block = block is null ? null : block with { Steps = Sorted(block.Steps) };
+        return decl switch
+        {
+            EntityDecl e => e with { Deprecates = source, Migrate = block },
+            ValueTypeDecl v => v with { Deprecates = source, Migrate = block },
+            EnumDecl n => n with { Deprecates = source, Migrate = block },
+            _ => decl
+        };
+    }
+
+    /// <summary>
+    /// Members by name. Readers find them by name, so their order is no part of a contract;
+    /// that of enum values and states is, because targets may number them.
+    /// </summary>
+    public static TopLevelDecl Sorted(this TopLevelDecl decl) => decl switch
+    {
+        ValueTypeDecl v => v with { Fields = By(v.Fields, f => f.Name) },
+        EntityDecl e => e with
+        {
+            Relations = By(e.Relations, r => r.Name),
+            Properties = By(e.Properties, p => p.Name),
+            Lifecycle = e.Lifecycle with { Transitions = By(e.Lifecycle.Transitions, t => t.From + " " + t.To + " " + t.OnEvent) },
+            Events = By(e.Events.Select(v => v with { Payload = By(v.Payload, f => f.Name) }), v => v.Name),
+            Commands = By(e.Commands.Select(c => c with { Arguments = By(c.Arguments, a => a.Name) }), c => c.Name),
+        },
+        _ => decl
+    };
+
+    private static ImmutableArray<MigrateStep> Sorted(ImmutableArray<MigrateStep> steps) => By(
+        steps.Select(s => s switch
+        {
+            RenameStep r => r with { Steps = Sorted(r.Steps) },
+            WithinStep w => w with { Steps = Sorted(w.Steps) },
+            _ => s
+        }), SourceWriter.Step);
+
+    private static ImmutableArray<T> By<T>(IEnumerable<T> items, Func<T, string> name) =>
+        items.OrderBy(name, StringComparer.Ordinal).ToImmutableArray();
 
     /// <summary>The identity type of an entity major, pinned; <c>null</c> when it is not an entity of the model.</summary>
     public static TypeRef? IdentityOf(this ResolvedModel model, DeclKey key) =>
