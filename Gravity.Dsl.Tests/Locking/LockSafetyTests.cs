@@ -408,6 +408,22 @@ public sealed class LockSafetyTests
     }
 
     [Fact]
+    public async Task MissingLockOfABuild_AlsoNamesThePlaceTheCliReads()
+    {
+        using var model = new ModelDirectory(Order("1", "a: Int;"), "design/order.gravity");
+        string design = Path.Combine(model.Root, "design");
+        string[] sources = { Path.Combine(design, "order.gravity") };
+        Task<CompilerPipeline.PipelineResult> Build() => CompilerPipeline.Gen(sources, Path.Combine(model.Root, "out"), new DateOnly(2026, 1, 1),
+            null, null, null, LockLocation.Find(sources, model.Root), sources);
+
+        (await Build()).Diagnostics.Should().ContainSingle().Which.Message.Should().Contain("such as " + design + ",");
+        (await model.Check()).Should().ContainSingle().Which.Message.Should().NotContain("such as");
+
+        LockCommands.Run("create", design).Success.Should().BeTrue();
+        (await Build()).Success.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task LockLeftBelowTheModel_IsNamedInsteadOfReplaced()
     {
         using var model = new ModelDirectory(Order("1", "a: Int;"), "design/x/order.gravity");

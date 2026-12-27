@@ -76,7 +76,7 @@ public sealed record LockLocation(string ModelRoot, string? ExplicitFile)
             string? above = Above();
             Refuse("this model has no lock file at " + File + ". If it ever had one, restore it from version control: a new one forgets what shipped. "
                 + (above is null
-                    ? "Only for a model that never had any, create it with `" + Command("create") + "` and commit it"
+                    ? "Only for a model that never had any, create it with `" + Command("create") + "` and commit it" + Alternative()
                     : "There is one at " + above + "; if it is the lock of this model, use its directory as the input or name it"), diagnostics);
             return null;
         }
@@ -88,6 +88,18 @@ public sealed record LockLocation(string ModelRoot, string? ExplicitFile)
             return null;
         }
         return LockFile.Read(File, System.IO.File.ReadAllText(File), diagnostics);
+    }
+
+    /// <summary>
+    /// A build expects the lock in the project directory, but `gravc --input` reads only the
+    /// one in its own input. Where the sources sit lower, both find a lock created there.
+    /// </summary>
+    private string Alternative()
+    {
+        string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(ModelRoot));
+        if (Path.GetFileName(File) != FileName || root == Holder || !IsUnder(root, Holder)) return string.Empty;
+        return ". If you also run gravc on a directory below, such as " + root
+            + ", create it there with that directory as the input: the build finds it there too";
     }
 
     /// <summary>Whether a first lock may be created here: not when one was left in a directory below.</summary>
