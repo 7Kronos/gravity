@@ -379,7 +379,7 @@ public sealed class MigrateTests
     public void ChangedIdentity_IsReportedUnlessDeclared()
     {
         const string v1 = "entity X version 1 { identity id: UUID; }\n";
-        Rules(v1 + "entity X version 2 deprecates version 1 { identity code: String; }\n").Should().NotBeEmpty();
+        Rules(v1 + "entity X version 2 deprecates version 1 { identity code: String; }\n").Should().Equal("VAL020");
         Rules(v1 + "entity X version 2 deprecates version 1 { identity code: String; migrate { rename id to code by hand; } }\n")
             .Should().BeEmpty();
     }

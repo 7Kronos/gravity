@@ -101,7 +101,8 @@ public sealed class LockSafetyTests
     {
         using var model = Shipped(Order("1", "a: Int;"));
         File.WriteAllText(model.LockPath, model.Lock.Replace("\ncontract", "\n<<<<<<< ours\ncontract"));
-        (await Refused(model, "LOCK002")).Should().Contain("where it is shipped, or has the higher shipped minor");
+        (await Refused(model, "LOCK002")).Should().Contain("where it is shipped, or has the higher shipped minor")
+            .And.Contain("every `retired` line of both sides");
     }
 
     // ------- what accept writes, every command reads -------
@@ -271,13 +272,34 @@ public sealed class LockSafetyTests
         (await model.Must("retire", "Old@1").Check()).Should().BeEmpty();
         model.Lock.Should().Contain("retired Kind version 1 \"");
         model.Write(kind.Replace("A, B", "A, B, C fallback A"));
-        (await Refused(model, "LOCK005")).Should().Contain("Kind@1").And.Contain("version 2");
+        (await Refused(model, "LOCK005")).Should().Contain("Kind@1").And.Contain("version 2").And.NotContain("lock ship");
 
         model.Write(next + kind);
         model.Must("accept").Lock.Should().Contain("retired Kind version 1");
+        model.Write(next + kind.Replace("A, B", "A, B, C fallback A"));
+        model.Run("accept").Diagnostics.Should().ContainSingle(d => d.RuleId == "LOCK005").Which.Message
+            .Should().Contain("Kind@1").And.Contain("Next@1").And.Contain("lock ship").And.Contain("version 2");
+        model.Write(next + kind);
         model.Must("ship").Lock.Should().NotContain("retired Kind");
         model.Write(next.Replace("version 1", "version 1.1") + kind.Replace("A, B", "A, B, C fallback A"));
         (await model.Must("accept").Check()).Should().BeEmpty();
+    }
+
+    /// <summary>A minor that was accepted and never shipped leaves no trace in what is retired.</summary>
+    [Fact]
+    public async Task RetiredType_KeepsTheShapeThatShipped_NotTheAcceptedOne()
+    {
+        const string shipped = "type M version 1 { x: Int; }\n";
+        const string accepted = "type M version 1 { x: Int; y: Int?; }\n";
+        const string p = "entity P version 1 { identity id: UUID; properties { m: M; } }\n";
+        using var model = Shipped(p + shipped);
+        model.Write(p.Replace("version 1", "version 1.1") + accepted);
+        model.Must("accept");
+
+        model.Write(shipped);
+        (await model.Must("retire", "P@1").Check()).Should().BeEmpty();
+        model.Write(accepted);
+        (await Refused(model, "LOCK005")).Should().Contain("M@1");
     }
 
     [Fact]
@@ -395,7 +417,7 @@ public sealed class LockSafetyTests
 
         var error = (await model.Check()).Should().ContainSingle().Which;
         error.RuleId.Should().Be("LOCK001");
-        error.Message.Should().Contain(old).And.NotContain("lock create");
+        error.Message.Should().Contain(old).And.Contain("if it is the lock of this model").And.NotContain("lock create");
         model.Run("create").Diagnostics.Should().ContainSingle().Which.Message.Should().Contain(old);
         File.Exists(model.LockPath).Should().BeFalse();
     }

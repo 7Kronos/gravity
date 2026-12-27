@@ -83,16 +83,27 @@ internal sealed record LockJudge(string Path, Func<string, string> Command)
     /// it. Reports the declarations that take the number of a retired major, and the new
     /// entity majors below one that shipped.
     /// </summary>
-    private static HashSet<DeclKey> Reused(ResolvedModel model, LockFile file, List<Diagnostic> diagnostics)
+    private HashSet<DeclKey> Reused(ResolvedModel model, LockFile file, List<Diagnostic> diagnostics)
     {
         var found = new HashSet<DeclKey>();
         foreach (var (key, decl) in model.Declarations)
         {
             string? why = null;
+            string first = string.Empty;
             if (file.Retired.TryGetValue(key, out var was))
             {
                 if (was.Digest is null) why = "was shipped, then retired for good";
-                else if (was.Digest != ShapeDiff.Digest(ShapeDiff.Text(PinnedDecls.Pin(model, key).Sorted()))) why = "was shipped with another shape, then retired";
+                else if (was.Digest != ShapeDiff.Digest(ShapeDiff.Text(PinnedDecls.Pin(model, key).Sorted())))
+                {
+                    why = "was shipped with another shape, then retired";
+                    // An accepted contract that holds the retired shape takes the number back once it ships.
+                    var holder = file.Entries.Values.FirstOrDefault(e => e.Accepted.Declarations.TryGetValue(key, out var held)
+                        && ShapeDiff.Digest(ShapeDiff.Text(held)) == was.Digest);
+                    if (holder is not null)
+                    {
+                        first = "put that shape back and ship " + holder.Key + " with it first (`" + Command("ship") + "`), or ";
+                    }
+                }
             }
             else if (decl is EntityDecl && !file.Entries.ContainsKey(key)
                 && file.Majors.Any(k => k.Fqn == key.Fqn && k.Version > key.Version && (file.Ships(k) || file.Retired.ContainsKey(k))))
@@ -103,7 +114,7 @@ internal sealed record LockJudge(string Path, Func<string, string> Command)
             found.Add(key);
             int next = file.Majors.Concat(model.Declarations.Keys).Where(k => k.Fqn == key.Fqn).Max(k => k.Version) + 1;
             diagnostics.Add(new Diagnostic(DiagnosticSeverity.Error, LockRuleIds.Lock005,
-                key + " " + why + ". A version number never gets a second meaning; declare version "
+                key + " " + why + ". A version number never gets a second meaning; " + first + "declare version "
                     + next.ToString(CultureInfo.InvariantCulture) + " instead", decl.Span));
         }
         return found;

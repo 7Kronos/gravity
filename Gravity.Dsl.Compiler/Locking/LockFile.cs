@@ -170,7 +170,7 @@ internal sealed record LockFile(ImmutableSortedDictionary<DeclKey, LockEntry> En
         void Malformed(string why, SourceSpan span) => diagnostics.Add(new Diagnostic(
             DiagnosticSeverity.Error, LockRuleIds.Lock002,
             "the lock file cannot be read: " + why + ". Restore it from version control. After a merge, keep for each contract the side "
-                + "where it is shipped, or has the higher shipped minor, then run `gravc lock accept`",
+                + "where it is shipped, or has the higher shipped minor, and every `retired` line of both sides, then run `gravc lock accept`",
             span));
     }
 

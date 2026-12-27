@@ -148,9 +148,9 @@ public static class LockCommands
         if (entry.Shipped is not { } shipped) return next;
         var retired = next.Retired.ToBuilder();
         retired[key] = new RetiredMajor(shipped.Minor, null);
-        foreach (var (k, decl) in entry.Accepted.Declarations)
+        foreach (var (k, decl) in shipped.Declarations)
         {
-            if (decl is EntityDecl || !shipped.Declarations.ContainsKey(k) || next.Ships(k)) continue;
+            if (decl is EntityDecl || next.Ships(k)) continue;
             retired.TryAdd(k, new RetiredMajor(0, ShapeDiff.Digest(ShapeDiff.Text(decl))));
         }
         return next with { Retired = retired.ToImmutable() };

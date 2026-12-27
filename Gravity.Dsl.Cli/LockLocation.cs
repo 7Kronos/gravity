@@ -96,7 +96,7 @@ public sealed record LockLocation(string ModelRoot, string? ExplicitFile)
         var below = Below();
         if (below.Count == 0) return true;
         Refuse("this model has no lock file at " + File + ", but there is one at " + string.Join(", ", below)
-            + ". It holds what shipped: move it to " + File + " instead of creating another", diagnostics);
+            + ". It holds what shipped: if it is the lock of this model, move it to " + File + " instead of creating another", diagnostics);
         return false;
     }
 

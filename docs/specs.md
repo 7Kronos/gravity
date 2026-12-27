@@ -215,7 +215,7 @@ Between two majors, a changed default, a changed fallback and a new order of val
 
 **One lock, one place.** A model has one lock file, above all its sources. `gravc` expects it in the `--input` directory; the MSBuild target takes the one between the common directory of the sources and the project directory, and expects it in the project directory when there is none. A second one on the way is an error, and so is a missing one: restore it from version control, because a new lock forgets what shipped.
 
-**Merging.** A shipped shape carries a digest, so a merge that joins the `shipped` mark of one side with an edit of the other is refused. In a conflict, keep for each contract the side where it is shipped, or has the higher shipped minor, then run `gravc lock accept`. Taking the other side would unfreeze what a release carried, and no check can see it.
+**Merging.** A shipped shape carries a digest, so a merge that joins the `shipped` mark of one side with an edit of the other is refused. In a conflict, keep for each contract the side where it is shipped, or has the higher shipped minor, and keep every `retired` line of both sides, then run `gravc lock accept`. Taking the other side would unfreeze what a release carried, and losing a `retired` line would free its number; no check can see either.
 
 | Minor | Major |
 | --- | --- |

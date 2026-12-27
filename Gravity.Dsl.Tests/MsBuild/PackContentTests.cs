@@ -82,7 +82,9 @@ public sealed class PackContentTests
         var psi = new ProcessStartInfo
         {
             FileName = "dotnet",
-            Arguments = "pack \"" + projectPath + "\" --output \"" + outputDir + "\" -c Debug -p:Version=0.1.0-test --nologo",
+            // A build server left running would keep the output pipes open after the pack ends.
+            Arguments = "pack \"" + projectPath + "\" --output \"" + outputDir
+                + "\" -c Debug -p:Version=0.1.0-test --nologo -nodeReuse:false -p:UseSharedCompilation=false",
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
