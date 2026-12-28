@@ -12,7 +12,8 @@
   <PropertyGroup>
     <PackageType>Template</PackageType>
     <PackageId>Gravity.Dsl.Emitter.Template</PackageId>
-    <PackageVersion>0.1.0</PackageVersion>
+    <!-- Version, not PackageVersion: the release's -p:Version must reach the package. -->
+    <Version>0.1.0</Version>
     <Title>Gravity DSL Emitter Template</Title>
     <Authors>Gravity DSL</Authors>
     <Description>dotnet new template that scaffolds a Gravity DSL emitter NuGet package — IEmitter implementation, deterministic build properties, and the buildTransitive .props that auto-registers the assembly with Gravity.Dsl.MsBuild on consumers.</Description>
@@ -37,10 +38,32 @@
     <RunAnalyzersDuringBuild>false</RunAnalyzersDuringBuild>
   </PropertyGroup>
 
+  <PropertyGroup>
+    <TemplateJson>content\gravity-emitter\.template.config\template.json</TemplateJson>
+  </PropertyGroup>
+
   <ItemGroup>
     <Content Include="content\**\*"
-             Exclude="content\**\bin\**;content\**\obj\**" />
+             Exclude="content\**\bin\**;content\**\obj\**;$(TemplateJson)" />
     <Compile Remove="**\*" />
   </ItemGroup>
+
+  <!--
+    A scaffolded plugin depends by default on the packages released with this
+    template: template.json is packed with its placeholder replaced by the
+    version being packed. PackagePath is where the Content glob above puts
+    its siblings (content\content\...).
+  -->
+  <Target Name="StampTemplateVersion" BeforeTargets="_GetPackageFiles">
+    <PropertyGroup>
+      <StampedTemplateJson>$(BaseIntermediateOutputPath)stamped\template.json</StampedTemplateJson>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(StampedTemplateJson)"
+                      Lines="$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\$(TemplateJson)').Replace('0.0.0-stamped-at-pack', '$(PackageVersion)'))"
+                      Overwrite="true" />
+    <ItemGroup>
+      <None Include="$(StampedTemplateJson)" Pack="true" PackagePath="content\content\gravity-emitter\.template.config\template.json" />
+    </ItemGroup>
+  </Target>
 
 </Project>
