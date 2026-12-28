@@ -105,6 +105,19 @@ jobs:
       - name: Pack (Release, with tag version)
         run: dotnet pack Gravity.Dsl.sln --configuration Release -p:Version=${{ steps.ver.outputs.version }} --output ./artifacts/nupkgs
 
+      # A project that fixes its own version ignores -p:Version, and the push
+      # below then skips it as a duplicate without failing.
+      - name: Check every package carries the release version
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          stale=$(find artifacts/nupkgs -name '*.nupkg' ! -name "*.${VERSION}.nupkg")
+          if [ -n "$stale" ]; then
+            echo "ERROR: packages not at version ${VERSION}:" >&2
+            echo "$stale" >&2
+            exit 1
+          fi
+
       - name: Upload integration-harness artifacts
         if: always()
         uses: actions/upload-artifact@v7
@@ -179,10 +192,13 @@ jobs:
           - os: windows-latest
             rid: win-x64
             archive: zip
-          - os: macos-13
+          # osx-x64 is cross-published on Apple Silicon and smoke-tested under
+          # Rosetta: GitHub drops Intel macOS runners after macOS 15 (fall 2027).
+          # The SDK ad-hoc signs both binaries because the build runs on macOS.
+          - os: macos-26
             rid: osx-x64
             archive: targz
-          - os: macos-14
+          - os: macos-26
             rid: osx-arm64
             archive: targz
 
@@ -239,6 +255,16 @@ jobs:
           -p:DebugType=none
           -p:Version=${{ steps.ver.outputs.version }}
           --output ./publish/${{ matrix.rid }}
+
+      - name: Smoke-test the binary
+        shell: bash
+        env:
+          BIN: publish/${{ matrix.rid }}/gravc${{ runner.os == 'Windows' && '.exe' || '' }}
+        run: |
+          set -euo pipefail
+          # An unsigned arm64 binary is killed on start by macOS.
+          if [ "${RUNNER_OS}" = "macOS" ]; then codesign --verify --verbose "${BIN}"; fi
+          "./${BIN}" check --input samples/registry
 
       # Values flow in through env (not inline ${{ }}) so the tag-derived version
       # is never re-evaluated by the shell. Archives store BARE member names and

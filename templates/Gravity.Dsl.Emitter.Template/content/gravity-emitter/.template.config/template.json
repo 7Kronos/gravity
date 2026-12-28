@@ -37,8 +37,8 @@
     "GravityPackageVersion": {
       "type": "parameter",
       "datatype": "text",
-      "description": "NuGet package version of Gravity.Dsl.Ast and Gravity.Dsl.Emitter to depend on. Default tracks the latest published pre-release on nuget.org. Bump to the stable 0.x or 1.x release once it ships.",
-      "defaultValue": "0.1.0-alpha4",
+      "description": "NuGet package version of Gravity.Dsl.Ast and Gravity.Dsl.Emitter to depend on. Defaults to the version of this template package.",
+      "defaultValue": "0.0.0-stamped-at-pack",
       "replaces": "gravity-package-version-placeholder"
     }
   }
